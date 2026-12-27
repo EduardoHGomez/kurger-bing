@@ -275,11 +275,13 @@ Fields without `required` are optional, because she saves each answer as soon as
 
 ## Endpoints
 
-Recruiters need to sign in. Endpoints marked "agent" accept only the internal key.
+These are the URLs that the web app, the agent and OpenAI use to talk to each other. The backend stores the data. The agent runs the calls.
 
 **Backend**
 
-| Method and path | What it does | Who |
+Recruiters sign in first. The agent uses an internal key.
+
+| Endpoint | What it does | Who uses it |
 |---|---|---|
 | `GET /health` | Checks the service and the database | Anyone |
 | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | Sign in, sign out and current user | Recruiter |
@@ -303,14 +305,14 @@ Recruiters need to sign in. Endpoints marked "agent" accept only the internal ke
 
 **Agent**
 
-| Method and path | What it does | Who |
+| Endpoint | What it does | Who uses it |
 |---|---|---|
-| `GET /health` | Shows the model and whether the key is set | Anyone |
-| `POST /sessions` | Starts a browser call | Recruiter |
-| `DELETE /sessions/{cid}` | Ends a call | Recruiter |
-| `WebSocket /live` | Live words, calls that start or end, and what was just saved | Recruiter |
-| `POST /search` | Finds applications by meaning | Recruiter |
-| `POST /calls/incoming` | Webhook for incoming phone calls | OpenAI, signed |
+| `POST /calls/incoming` | OpenAI calls it when someone dials the phone number, and Ana Sof answers | OpenAI, with a signature |
+| `POST /sessions` | Starts a call from the browser, with the "Start call" button | Recruiter |
+| `DELETE /sessions/{cid}` | Hangs up that call | Recruiter |
+| `WebSocket /live` | Keeps the page up to date during a call: each word, and each answer saved | Recruiter |
+| `POST /search` | The search bar on Home | Recruiter |
+| `GET /health` | Checks that the agent is running and has its OpenAI key | Anyone |
 
 ## How to run
 
