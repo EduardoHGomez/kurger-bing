@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AnswerCheck, conflictsOf } from "@/components/answer-check";
 import { Answers } from "@/components/answers";
 import { ChangeHistory } from "@/components/change-history";
 import { Status } from "@/components/status";
@@ -24,7 +25,6 @@ import {
   Conversation,
   dateOf,
   finished,
-  labels,
   nameOf,
 } from "@/lib/api";
 
@@ -55,6 +55,35 @@ export default function ApplicationPage() {
     };
   }, [id, a]);
 
+  // Phone calls happen outside this browser, so follow them here as they are spoken.
+  const [now, setNow] = useState({ on_call: false, speaking: "" });
+  const open = calls?.find((c) => !c.ended_at)?.id;
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const [c, live] = await Promise.all([
+          api<Conversation>("/api/conversations/" + open),
+          api("/voice/sessions/" + open),
+        ]);
+        if (!active) return;
+        setCalls((all) => all && all.map((x) => (x.id === open ? c : x)));
+        setNow(live);
+      } catch {
+        // The next poll tries again.
+      }
+      if (active) timer = setTimeout(poll, 500);
+    };
+    void poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      setNow({ on_call: false, speaking: "" });
+    };
+  }, [open]);
+
   if (!a)
     return (
       <Page title={ready ? "Application not found" : "Application"}>
@@ -66,6 +95,7 @@ export default function ApplicationPage() {
       </Page>
     );
   const call = calls?.find((c) => c.id === selected) || calls?.[0];
+  const live = !!call && call.id === open && now.on_call;
   async function review(decision: string) {
     try {
       await api("/api/applications/" + id + "/review?decision=" + decision, "POST");
@@ -102,13 +132,19 @@ export default function ApplicationPage() {
         </p>
       )}
       <div className="grid items-start gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
-        <div className="grid gap-6">
+        {/* Stays in view while the transcript grows, with its own scroll on short screens. */}
+        <div className="grid gap-6 lg:sticky lg:top-6 lg:max-h-[calc(100svh-3rem)] lg:overflow-y-auto">
           {a.status === "human_review" && (
             <Card>
               <CardHeader>
                 <CardTitle>Your decision</CardTitle>
               </CardHeader>
               <CardContent className="grid gap-2">
+                <ul className="grid gap-1 pb-2 text-sm text-muted-foreground">
+                  {conflictsOf(calls?.[0]).map((c) => (
+                    <li key={c}>{c}</li>
+                  ))}
+                </ul>
                 <Button onClick={() => review("qualified")}>Mark qualified</Button>
                 <Button variant="outline" onClick={() => review("unqualified")}>
                   Mark unqualified
@@ -125,6 +161,7 @@ export default function ApplicationPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <TabsList>
               <TabsTrigger value="calls">Calls ({calls?.length ?? a.calls})</TabsTrigger>
+              <TabsTrigger value="check">Answer check</TabsTrigger>
               <TabsTrigger value="changes">Change history</TabsTrigger>
             </TabsList>
             {call && calls!.length > 1 && (
@@ -147,31 +184,39 @@ export default function ApplicationPage() {
               <div className="grid gap-1 text-sm">
                 <p>
                   {call.summary ||
-                    (call.ended_at ? "No summary for this call." : "Checking the answers…")}
+                    (call.ended_at
+                      ? "No summary for this call."
+                      : live
+                        ? "On the call now."
+                        : "Checking the answers…")}
                 </p>
                 <p className="text-muted-foreground">
                   {dateOf(call.created_at)}
                   {call.confirmed_at && ", confirmed by the candidate"}
-                  {!!call.evaluation?.disagreements?.length &&
-                    ", check " +
-                      call.evaluation.disagreements
-                        .map((f) => (labels[f] || f).toLowerCase())
-                        .join(", ")}
                 </p>
               </div>
             )}
             {calls && (
               <div className="dark night rounded-md p-6 text-foreground">
                 {call ? (
-                  <Transcript key={call.id} turns={call.transcript} recording={call.recording_url} />
+                  <Transcript
+                    key={call.id}
+                    turns={call.transcript}
+                    recording={call.recording_url}
+                    live={live}
+                    speaking={live ? now.speaking : ""}
+                  />
                 ) : (
                   <p className="text-muted-foreground">No calls yet.</p>
                 )}
               </div>
             )}
           </TabsContent>
+          <TabsContent value="check">
+            <AnswerCheck call={call} a={a} />
+          </TabsContent>
           <TabsContent value="changes">
-            <ChangeHistory changes={changes} />
+            <ChangeHistory changes={changes} calls={calls || []} />
           </TabsContent>
         </Tabs>
       </div>

@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { FileText, Home, LogOut, Phone, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
   Sidebar,
@@ -22,10 +23,16 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Login } from "@/components/login";
-import { api, Application, candidatesOf } from "@/lib/api";
+import { api, Application, candidatesOf, LiveCall, nameOf } from "@/lib/api";
 
-const Data = createContext<{ apps: Application[]; ready: boolean; reload: () => Promise<void> }>({
+const Data = createContext<{
+  apps: Application[];
+  live: LiveCall[];
+  ready: boolean;
+  reload: () => Promise<void>;
+}>({
   apps: [],
+  live: [],
   ready: false,
   reload: async () => {},
 });
@@ -42,6 +49,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [auth, setAuth] = useState<boolean | null>(null);
   const [apps, setApps] = useState<Application[]>([]);
+  const [live, setLive] = useState<LiveCall[]>([]);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const seen = useRef("");
@@ -79,6 +87,26 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     return () => clearInterval(id);
   }, [auth, reload]);
 
+  // Someone can phone in at any moment, whatever screen is open.
+  useEffect(() => {
+    if (!auth) return;
+    let ids = "";
+    const check = async () => {
+      if (document.hidden) return;
+      const next = await api<LiveCall[]>("/voice/calls").catch(() => []);
+      const now = next.map((c) => c.conversation_id).join();
+      // Load the new application before showing its call.
+      if (now !== ids) await reload();
+      ids = now;
+      setLive(next);
+    };
+    const id = setInterval(check, 1000);
+    return () => {
+      clearInterval(id);
+      setLive([]);
+    };
+  }, [auth, reload]);
+
   if (auth === null) return null;
   if (!auth) return <Login onEnter={() => setAuth(true)} />;
   const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
@@ -87,7 +115,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     "/applications": apps.length,
   };
   return (
-    <Data.Provider value={{ apps, ready, reload }}>
+    <Data.Provider value={{ apps, live, ready, reload }}>
       <SidebarProvider>
         <Sidebar collapsible="icon">
           <SidebarHeader>
@@ -163,6 +191,15 @@ export function Workspace({ children }: { children: React.ReactNode }) {
   );
 }
 
+export function LiveDot() {
+  return (
+    <span aria-hidden className="relative flex size-2">
+      <span className="absolute size-full rounded-full bg-red-500 opacity-75 motion-safe:animate-ping" />
+      <span className="size-2 rounded-full bg-red-500" />
+    </span>
+  );
+}
+
 export function Page({
   title,
   action,
@@ -172,15 +209,33 @@ export function Page({
   action?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  const { apps, live } = useApplications();
+  const path = usePathname();
+  const calls = live.filter((c) => path !== "/applications/" + c.application_id);
+  const caller = apps.find((a) => a.id === calls[0]?.application_id);
   return (
     <>
       <header className="flex min-h-16 flex-wrap items-center gap-2 border-b px-4 py-2 lg:px-6">
         <SidebarTrigger className="-ml-1" />
         <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
         <h1 className="text-base font-medium">{title}</h1>
-        <div className="ml-auto">{action}</div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {calls.length > 0 && (
+            <Button asChild variant="outline">
+              <Link
+                href={calls.length > 1 ? "/call" : "/applications/" + calls[0].application_id}
+              >
+                <LiveDot />
+                {calls.length > 1
+                  ? calls.length + " live calls"
+                  : "Live: " + (caller ? nameOf(caller) : "New applicant")}
+              </Link>
+            </Button>
+          )}
+          {action}
+        </div>
       </header>
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 lg:p-6">{children}</div>
+      <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-6 p-4 lg:p-6">{children}</div>
     </>
   );
 }

@@ -19,7 +19,7 @@ const columns = column.columns([
     cell: ({ row }) => (
       <Link
         href={"/applications?candidate=" + row.original.id}
-        className="font-medium underline-offset-4 hover:underline"
+        className="underline-offset-4 hover:underline"
       >
         {nameOf(row.original.latest)}
       </Link>
@@ -89,6 +89,7 @@ export default function CandidatesPage() {
         columns={columns}
         data={people}
         noun="candidates"
+        href={(c) => "/applications?candidate=" + c.id}
         empty={!ready ? "Loading…" : apps.length ? "No candidates match." : "No candidates yet."}
       />
     </Page>

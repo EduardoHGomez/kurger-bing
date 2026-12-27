@@ -10,7 +10,7 @@ export function Answers({ a }: { a?: Application }) {
       <CardContent>
         <dl className="grid gap-3 text-sm">
           {Object.entries(labels)
-            .slice(0, 9)
+            .slice(0, 10)
             .map(([k, v]) => (
               <div key={k} className="flex justify-between gap-4">
                 <dt className="text-muted-foreground">{v}</dt>

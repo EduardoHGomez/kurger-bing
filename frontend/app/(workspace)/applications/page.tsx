@@ -19,9 +19,10 @@ import { nameOf, statusLabels, statusOf } from "@/lib/api";
 function Applications() {
   const { apps, ready } = useApplications();
   const router = useRouter();
-  const candidate = useSearchParams().get("candidate");
+  const params = useSearchParams();
+  const candidate = params.get("candidate");
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
+  const [status, setStatus] = useState(params.get("status") || "all");
   const person = candidate && apps.find((a) => a.candidate_id === candidate);
   const rows = useMemo(
     () =>
@@ -38,7 +39,7 @@ function Applications() {
   );
   return (
     <Page title="Applications">
-      {!candidate && <StatusCard apps={apps} />}
+      {!candidate && <StatusCard apps={apps} selected={status} onSelect={setStatus} />}
       <div className="flex flex-wrap items-center gap-3">
         <Input
           type="search"

@@ -153,6 +153,17 @@ export function useCall(onFinished: () => void) {
       setStatus("idle");
     }
   }
+  // Ana Sofía can hang up too. The agent knows when, so ask it while the call is open.
+  const hangUp = useRef(end);
+  hangUp.current = end;
+  useEffect(() => {
+    if (status !== "live" || !cid) return;
+    const id = setInterval(async () => {
+      const now = await api<{ on_call: boolean }>("/voice/sessions/" + cid).catch(() => null);
+      if (now && !now.on_call) void hangUp.current();
+    }, 1000);
+    return () => clearInterval(id);
+  }, [status, cid]);
   function toggleMute() {
     const track = session.current?.mic.getAudioTracks()[0];
     if (!track) return;

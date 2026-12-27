@@ -10,14 +10,15 @@ const speakers: Record<string, string> = {
   tool: "Tool call",
 };
 
-// Colours keys and values the way the OpenAI playground does.
+const label = "font-mono text-xs tracking-wide text-muted-foreground uppercase";
+
 function Json({ value }: { value: unknown }) {
   const parts = (JSON.stringify(value, null, 2) ?? "").split(/("(?:\\.|[^"\\])*"(?:\s*:)?)/);
   return parts.map((p, i) => (
     <span
       key={i}
       className={
-        !p.startsWith('"') ? "" : p.endsWith(":") ? "text-[#ff7eb6]" : "text-[#4cc38a]"
+        !p.startsWith('"') ? "" : p.endsWith(":") ? "text-[#d9a6f5]" : "text-[#8fd3c7]"
       }
     >
       {p}
@@ -32,8 +33,16 @@ function ToolCall({ turn }: { turn: Turn }) {
   return (
     <div className="mt-1 rounded-md border bg-muted p-4 font-mono text-sm">
       <pre className="overflow-x-auto whitespace-pre-wrap break-words">
-        {name}({turn.args && <Json value={turn.args} />})
+        {name}({turn.args && <Json value={{ ...turn.args, reason: undefined }} />})
       </pre>
+      {typeof turn.args?.reason === "string" && (
+        <p lang="es" className="mt-3 border-l-2 border-[#d9a6f5] pl-3 font-sans">
+          <span lang="en" className="block text-xs text-muted-foreground">
+            Reason
+          </span>
+          {turn.args.reason}
+        </p>
+      )}
       {turn.result || rest.length ? (
         <details className="group mt-3" open={!!failed}>
           <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-xs text-muted-foreground [&::-webkit-details-marker]:hidden">
@@ -58,6 +67,7 @@ function Wave({
   active,
   onToggle,
   url,
+  color,
 }: {
   levels: number[];
   start: number;
@@ -66,6 +76,7 @@ function Wave({
   active: boolean;
   onToggle: () => void;
   url: string;
+  color: string;
 }) {
   return (
     <div className="mt-2 flex items-center gap-3 rounded-md border bg-muted py-2 pr-3 pl-2">
@@ -83,7 +94,7 @@ function Wave({
           return (
             <i
               key={j}
-              className="min-w-px flex-1 rounded-full bg-foreground"
+              className={"min-w-px flex-1 rounded-full " + color}
               style={{
                 height: 2 + 26 * Math.sqrt(levels[Math.floor(at / 50)] || 0),
                 opacity: active && at > time ? 0.4 : 0.8,
@@ -94,7 +105,7 @@ function Wave({
       </div>
       <span className="font-mono text-xs text-muted-foreground">{clock(end - start)}</span>
       <Button asChild size="icon-sm" variant="ghost">
-        <a href={url} download="call.webm" aria-label="Download the full recording">
+        <a href={url} download aria-label="Download the full recording">
           <Download />
         </a>
       </Button>
@@ -175,7 +186,7 @@ export function Transcript({
           <div key={i} className="grid grid-cols-[48px_minmax(0,1fr)] gap-4 sm:gap-8">
             <time className="pt-0.5 font-mono text-sm text-muted-foreground">{clock(t.ms)}</time>
             <div>
-              <div className="text-sm text-muted-foreground">{speakers[t.speaker] || t.speaker}</div>
+              <div className={label}>{speakers[t.speaker] || t.speaker}</div>
               {t.speaker === "tool" ? (
                 <ToolCall turn={t} />
               ) : (
@@ -191,6 +202,7 @@ export function Transcript({
                       time={time}
                       active={active}
                       url={recording}
+                      color={t.speaker === "assistant" ? "bg-[#d9a6f5]" : "bg-foreground"}
                       onToggle={() => {
                         const p = player.current!;
                         if (active) return p.pause();
@@ -209,7 +221,7 @@ export function Transcript({
         <div className="grid grid-cols-[48px_minmax(0,1fr)] gap-4 sm:gap-8">
           <span />
           <div>
-            <div className="text-sm text-muted-foreground">Ana Sofía</div>
+            <div className={label}>Ana Sofía</div>
             <p lang="es" className="mt-1">
               {speaking}
             </p>

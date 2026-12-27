@@ -1,6 +1,7 @@
 export default {
   output: "standalone",
   devIndicators: false,
+  allowedDevOrigins: ["127.0.0.1"],
   experimental: { proxyClientMaxBodySize: "35mb" },
   async rewrites() {
     return [

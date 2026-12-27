@@ -5,7 +5,10 @@ fields = {
     for k in ("first_name", "last_name", "city", "country", "start_date")
 }
 fields.update(
-    has_license={"type": "boolean"},
+    postal_code={
+        "type": "string",
+        "description": "Five digits, keeping any leading zero. Save it on its own.",
+    },
     availability={"type": "string", "enum": ["weekends", "part-time", "full-time"]},
     preferred_schedule={
         "type": "string",

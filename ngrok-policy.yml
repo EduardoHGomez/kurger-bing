@@ -1,0 +1,6 @@
+# Only OpenAI's call webhook is reachable from the internet.
+on_http_request:
+  - expressions: ["req.method != 'POST' || req.url.path != '/calls/incoming'"]
+    actions:
+      - type: deny
+        config: { status_code: 404 }

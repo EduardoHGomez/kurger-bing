@@ -7,8 +7,9 @@ A recruiter launches a browser interview for a delivery driver. The goal is to c
 1. Obtain permission to send audio and save a transcript. Recording is a separate opt-in. Ana Sofía introduces herself and checks whether the candidate has time.
 2. Ask one question per turn. A +52 or +34 prefix offers context only. Ask where the candidate wants to work. Always collect the full name in one question and clarify ambiguous surnames.
 3. Save clear answers immediately. Acknowledge success only after the tool returns. Clarify ambiguity up to twice. Leave an unresolved field blank and continue.
-4. Ask whether the licence is current. The deterministic tool classifies the wording supplied by the model. It cannot verify a government document. An unclear response requires clarification.
-5. Recap every field and wait for explicit confirmation. Apply corrections, recap again and explain that recruiting may follow up. Confirm withdrawal separately.
+4. Ask for the postal code of the area where they want to work. It must exist in the country and belong to the city. If it does not match, ask which of the two is right.
+5. Ask whether the licence is current. The deterministic tool classifies the wording supplied by the model. It cannot verify a government document. An unclear response requires clarification.
+6. Recap every field and wait for explicit confirmation. Apply corrections, recap again and explain that recruiting may follow up. Confirm withdrawal separately.
 
 > **Ana Sofía** — Para comenzar, ¿en qué país te gustaría repartir?  
 > **Candidate** — En México, en Guadalajara.  
@@ -29,6 +30,7 @@ A separate model compares the saved fields with the transcript and reports disag
 | Unavailable assessment, conflicting evidence or missing confirmation | Human review | Check the transcript and corrections, then resolve or retry |
 | Confirmed answers with no current licence | Unqualified | Inspect the evidence |
 | City not recognised as a configured area | Human review | Check for a misspelling or nearby town |
+| Postal code missing or from another city | Human review | Confirm the delivery area |
 | Remaining complete and confirmed answers | Qualified | Recruiter follows up |
 
 These are illustrative screening rules. The city comparison ignores case, accents and punctuation and knows a few common aliases such as CDMX. It does not match city and country together. Before deployment, confirm hiring rules, require human sign-off and measure field accuracy, corrections, completion and review rates across Spanish variants.

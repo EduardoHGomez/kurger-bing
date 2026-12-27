@@ -48,32 +48,28 @@ export default function HomePage() {
         </div>
       }
     >
-      <div className="grid items-start gap-6 lg:grid-cols-3">
-        <div className="grid min-w-0 gap-6 lg:col-span-2">
-          <CallsChart apps={apps} />
-          <section className="grid gap-3">
-            <div className="flex min-h-8 items-center justify-between">
-              <h2 className="font-semibold">
-                {day
-                  ? "Called on " + day.toLocaleDateString("en-US", { month: "long", day: "numeric" })
-                  : "Where everyone is"}
-              </h2>
-              {day && (
-                <Button variant="ghost" size="sm" onClick={() => setDay(undefined)}>
-                  Show everyone
-                </Button>
-              )}
-            </div>
-            <StagesTable
-              people={rows}
-              empty={!ready ? "Loading…" : day ? "Nobody was called that day." : "No candidates yet."}
-            />
-          </section>
-        </div>
-        <div className="grid min-w-0 gap-6">
-          <CallsCalendar apps={apps} selected={day} onSelect={setDay} />
-          <CitiesCard people={people} />
-        </div>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <CallsChart apps={apps} />
+        <CallsCalendar apps={apps} selected={day} onSelect={setDay} />
+        <section className="grid min-w-0 content-start gap-3">
+          <div className="flex min-h-8 items-center justify-between">
+            <h2 className="font-medium">
+              {day
+                ? "Called on " + day.toLocaleDateString("en-US", { month: "long", day: "numeric" })
+                : "Candidates status"}
+            </h2>
+            {day && (
+              <Button variant="ghost" size="sm" onClick={() => setDay(undefined)}>
+                Show everyone
+              </Button>
+            )}
+          </div>
+          <StagesTable
+            people={rows}
+            empty={!ready ? "Loading…" : day ? "Nobody was called that day." : "No candidates yet."}
+          />
+        </section>
+        <CitiesCard people={people} />
       </div>
     </Page>
   );

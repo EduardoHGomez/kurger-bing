@@ -147,6 +147,7 @@ def test_decisions(client, licence, confirmed, expected):
         last_name="Cruz",
         city="Guadalajara",
         country="México",
+        postal_code="44100",
         availability="full-time",
         preferred_schedule="morning",
         delivery_experience={},
@@ -173,6 +174,7 @@ def test_unknown_city_goes_to_review(client):
         last_name="Cruz",
         city="Zapopan",
         country="México",
+        postal_code="45050",
         has_license=True,
         availability="full-time",
         preferred_schedule="morning",
@@ -185,6 +187,91 @@ def test_unknown_city_goes_to_review(client):
         json=dict(summary="Test", confirmed=True, verified=True),
     ).json()
     assert result == {"status": "human_review", "decision": "conflict"}
+    saved = client.get("/conversations/" + cid).json()["evaluation"]
+    rules = {r["field"]: r["ok"] for r in saved["rules"]}
+    assert rules == {"has_license": True, "city": False, "postal_code": True}
+
+
+def test_postal_code(client):
+    path, _ = start(client)
+    client.headers.update(internal)
+    url = path + "/details"
+
+    def save(correction=False, **data):
+        return client.patch(url, params={"correction": correction}, json=data)
+
+    assert save(city="Guadalajara", country="México").is_success
+    for wrong in ("4410", "441000", "abcde", "99999"):
+        r = save(postal_code=wrong)
+        assert r.status_code == 422 and "Nothing saved" in r.json()["detail"], wrong
+    assert client.get(path).json()["details"]["postal_code"] is None
+
+    other = save(postal_code="45050").json()
+    assert other["postal_check"] == "other_city" and "Zapopan" in other["warning"]
+    right = save(True, postal_code="44 100").json()
+    assert right["postal_check"] == "match" and "warning" not in right
+    assert client.get(path).json()["details"]["postal_code"] == "44100"
+
+    # 28010 is Madrid in Spain and Colima in Mexico.
+    assert save(True, city="Madrid", postal_code="28010").json()["warning"]
+    assert save(True, country="España").json()["postal_check"] == "match"
+    assert (
+        save(True, city="CDMX", country="Mexico", postal_code="06600").json()[
+            "postal_check"
+        ]
+        == "match"
+    )
+
+
+@pytest.mark.parametrize("code", [None, "45050"])
+def test_postal_code_doubts_go_to_review(client, code):
+    path, cid = start(client)
+    client.headers.update(internal)
+    data = dict(
+        first_name="Ana",
+        last_name="Cruz",
+        city="Guadalajara",
+        country="México",
+        has_license=True,
+        availability="full-time",
+        preferred_schedule="morning",
+        delivery_experience={},
+        start_date="2027-01-10",
+    )
+    if code:
+        data.update(postal_code=code)
+    assert client.patch(path + "/details", json=data).is_success
+    result = client.post(
+        "/conversations/" + cid + "/complete",
+        json=dict(summary="Test", confirmed=True, verified=True),
+    ).json()
+    assert result == {"status": "human_review", "decision": "conflict"}
+
+
+@pytest.mark.parametrize(
+    "words,result,replies",
+    [
+        ("Va. ¿Qué turno prefieres?", {"success": True}, 0),
+        ("Va.", {"success": True}, 1),
+        ("Va. ¿Qué turno prefieres?", {"success": True, "warning": "x"}, 1),
+        ("Va. ¿Qué turno prefieres?", {"success": False, "error": "x"}, 1),
+    ],
+)
+def test_she_replies_once_per_answer(monkeypatch, words, result, replies):
+    monkeypatch.setattr(voice, "api", AsyncMock())
+    monkeypatch.setattr(voice, "save", AsyncMock(return_value=result))
+    call = dict(
+        type="function_call",
+        call_id="1",
+        name="collect_information",
+        arguments='{"availability": "full-time", "reason": "Lo dijo."}',
+    )
+    said = dict(type="message", id="m", content=[{"transcript": words}])
+    ws = AsyncMock()
+    done = {"type": "response.done", "response": {"id": "r", "output": [said, call]}}
+    asyncio.run(voice.Interview("a", "c", False).event(done, ws))
+    sent = [json.loads(c.args[0])["type"] for c in ws.send.await_args_list]
+    assert sent == ["conversation.item.create"] + ["response.create"] * replies
 
 
 def test_city_names(monkeypatch):
@@ -230,6 +317,47 @@ def test_city_names(monkeypatch):
 def test_licence_answers(expected, answers):
     for answer in answers:
         assert verify(answer) == expected, answer
+
+
+@pytest.mark.parametrize(
+    ("words", "interrupted", "ends"),
+    [
+        ("Gracias, hasta luego.", False, True),
+        ("Gracias, hasta luego.", True, False),
+        ("¿Algo más?", False, False),
+        ("", False, False),
+    ],
+)
+def test_she_hangs_up_after_her_goodbye(words, interrupted, ends, monkeypatch):
+    async def run():
+        monkeypatch.setattr(voice, "api", AsyncMock())
+        monkeypatch.setattr(voice, "drain_min", 0)
+        events = asyncio.Queue()
+        ws = AsyncMock()
+        ws.recv = events.get
+        session = voice.Interview("a", "c", False)
+        stop = asyncio.Event()
+        task = asyncio.create_task(session.run(ws, stop))
+
+        async def send(**event):
+            await events.put(json.dumps(event))
+
+        call = dict(type="function_call", call_id="1", name="hang_up", arguments="{}")
+        said = dict(type="message", id="m", content=[dict(transcript=words)])
+        await send(type="output_audio_buffer.started")
+        await send(type="response.done", response=dict(id="r", output=[said, call]))
+        await asyncio.sleep(0.4)
+        assert not stop.is_set()  # Her last words are still playing.
+        if interrupted:
+            await send(type="input_audio_buffer.speech_started", item_id="x")
+        await send(type="output_audio_buffer.stopped")
+        await asyncio.sleep(0.6)
+        assert stop.is_set() == ends
+        sent = [json.loads(c.args[0])["type"] for c in ws.send.await_args_list]
+        assert ("response.create" in sent) == (words != "Gracias, hasta luego.")
+        task.cancel()
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("transcribed", [True, False])
@@ -283,6 +411,9 @@ def test_events(live, monkeypatch):
         ws = AsyncMock()
         api = AsyncMock()
         monkeypatch.setattr(voice, "api", api)
+        update = AsyncMock(return_value={"success": True})
+        monkeypatch.setattr(voice, "update", update)
+        saved = {"result": "yes", "success": True}
         session = voice.Interview("a", "c", live)
 
         async def emit(e):
@@ -293,6 +424,24 @@ def test_events(live, monkeypatch):
                 ws,
             )
 
+        if not live:
+            for word in ("Hola, ", "soy"):
+                await emit(
+                    dict(
+                        type="response.output_audio_transcript.delta",
+                        item_id="s",
+                        delta=word,
+                    )
+                )
+            assert session.speaking == "Hola, soy"
+            await emit(
+                dict(
+                    type="response.output_audio_transcript.done",
+                    item_id="s",
+                    transcript="Hola, soy",
+                )
+            )
+            assert session.speaking == ""
         item = dict(
             type="function_call",
             call_id="1",
@@ -310,16 +459,18 @@ def test_events(live, monkeypatch):
         assert msg["type"] == (
             "response.item.create" if live else "conversation.item.create"
         )
-        assert json.loads(msg["item"]["output"]) == {"result": "yes"}
+        assert json.loads(msg["item"]["output"]) == saved
         turn = api.await_args.kwargs["json"]
         assert (turn["text"], turn["args"], turn["result"]) == (
             "verify_licence",
             {"answer": "Sí"},
-            {"result": "yes"},
+            saved,
         )
+        assert update.await_args.args[3] == {"has_license": True}
         assert "error" in await session.execute(
             "collect_information", {"has_license": False}
         )
+        assert "warning" in await session.execute("verify_licence", {"answer": "Mmm"})
         assert verify("Sí, pero se venció") == "unclear"
 
     asyncio.run(run())
@@ -367,7 +518,10 @@ def test_new_number_gets_proactive_opening(client, monkeypatch):
     monkeypatch.setattr(middleware, "api", api)
 
     def opening(aid):
-        return "Be proactive" in asyncio.run(middleware.before_agent(aid))
+        text = asyncio.run(middleware.before_agent(aid))
+        # Each call gets exactly one opening.
+        assert ("Be proactive" in text) != ("hablar de tu solicitud" in text)
+        return "Be proactive" in text
 
     phone = {"phone_number": "+523300000001"}
     first = client.post("/applications", json=phone).json()["id"]
@@ -494,3 +648,108 @@ def test_phone_call(client, monkeypatch, fails):
             "type": "response.create"
         }
         assert calls[0]["transcript"][0]["text"] == "Hola"
+
+
+def test_judge_flags_answers_the_candidate_did_not_give(monkeypatch):
+    from types import SimpleNamespace
+
+    from agent import judge
+
+    asked = {}
+
+    class Client:
+        async def __aenter__(self):
+            return SimpleNamespace(decisions=SimpleNamespace(create=self.create))
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def create(self, model, input, questions):
+            asked.update({q["name"]: q["instructions"] for q in questions})
+            odds = {"city": 0.02, "has_license": 0.98, "confirmed": 0.9}
+            return SimpleNamespace(
+                answers=[
+                    SimpleNamespace(name=q["name"], probability=odds[q["name"]])
+                    for q in questions
+                ]
+            )
+
+    monkeypatch.setattr(judge, "AsyncOpenAI", lambda **_: Client())
+    monkeypatch.setattr(judge, "summarize", AsyncMock(return_value="Resumen."))
+    details = {"city": "Guadalajara", "has_license": False, "start_date": None}
+    result = asyncio.run(judge.evaluate(details, []))
+    assert set(asked) == {"city", "has_license", "confirmed"}
+    check = result.pop("check")
+    assert [(a["name"], a["value"]) for a in check["answers"]] == [
+        ("city", "Guadalajara"),
+        ("has_license", False),
+        ("confirmed", None),
+    ]
+    assert all(0 <= a["score"] <= 1 and a["question"] for a in check["answers"])
+    assert result == {
+        "summary": "Resumen.",
+        "confirmed": True,
+        "disagreements": ["city"],
+        "verified": True,
+    }
+
+
+def test_phone_turns_become_one_recording():
+    import io
+    import wave
+
+    from agent import recording
+
+    def clip(value, count):
+        return base64.b64encode(value.to_bytes(2, "little") * count).decode()
+
+    quiet = base64.b64encode(b"\xff" * 8).decode()
+    wav = recording.build(
+        [
+            (2, clip(100, 48), "audio/pcm"),
+            (1, clip(10, 48), None),
+            (10, quiet, "audio/pcmu"),
+        ]
+    )
+    with wave.open(io.BytesIO(wav)) as w:
+        assert (w.getframerate(), w.getnchannels(), w.getnframes()) == (24000, 1, 264)
+        heard = [
+            int.from_bytes(w.readframes(24)[:2], "little", signed=True)
+            for _ in range(11)
+        ]
+    assert heard == [0, 10, 110, 100, 0, 0, 0, 0, 0, 0, 0]
+
+
+def test_phone_audio_is_fetched_and_the_reason_is_not_an_answer(monkeypatch):
+    api, save, ws = AsyncMock(), AsyncMock(return_value={}), AsyncMock()
+    monkeypatch.setattr(voice, "api", api)
+    monkeypatch.setattr(voice, "save", save)
+    heard = dict(
+        type="conversation.item.input_audio_transcription.completed",
+        item_id="1",
+        transcript="Hola",
+    )
+    part = {"type": "input_audio", "audio": "AAA="}
+    back = dict(
+        type="conversation.item.retrieved",
+        item=dict(id="1", role="user", content=[part]),
+    )
+
+    async def run():
+        browser = voice.Interview("a", "c", False)
+        await browser.event(heard, ws)
+        ws.send.assert_not_awaited()
+        call = voice.Interview("a", "c", False, phone=True)
+        call.starts["1"] = 700
+        await call.event(heard, ws)
+        assert json.loads(ws.send.await_args.args[0]) == {
+            "type": "conversation.item.retrieve",
+            "item_id": "1",
+        }
+        await call.event(back, ws)
+        assert call.clips == [(700, "AAA=", None)]
+        args = {"city": "Guadalajara", "reason": "Dijo Guadalajara."}
+        await call.execute("collect_information", args, 900)
+        save.assert_awaited_with("a", "c", 900, {"city": "Guadalajara"})
+
+    asyncio.run(run())

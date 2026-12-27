@@ -167,6 +167,69 @@ def call(data: Caller, conn=Depends(db)):
     return create(New(phone_number=data.phone_number), conn, None)
 
 
+def city_key(name):
+    plain = unicodedata.normalize("NFKD", name.casefold())
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^\w\s]", "", plain).split())
+
+
+# Common names for the same city. Both sides are compared through city_key.
+city_aliases = {
+    "cdmx": "ciudad de mexico",
+    "df": "ciudad de mexico",
+    "mexico df": "ciudad de mexico",
+    "mexico city": "ciudad de mexico",
+    "ciudad de mexico cdmx": "ciudad de mexico",
+    "gdl": "guadalajara",
+    "guadalajara jalisco": "guadalajara",
+    "mty": "monterrey",
+    "monterrey nuevo leon": "monterrey",
+    "bcn": "barcelona",
+}
+
+
+def canonical(name):
+    key = city_key(name)
+    return city_aliases.get(key, key)
+
+
+def in_service_area(city):
+    areas = {canonical(x) for x in os.environ["SERVICE_AREAS"].split(",") if x.strip()}
+    return canonical(city) in areas
+
+
+countries = {
+    "mexico": "MX",
+    "mejico": "MX",
+    "mx": "MX",
+    "espana": "ES",
+    "spain": "ES",
+    "es": "ES",
+}
+
+
+def postal_cities(conn, code, country):
+    """The cities a postal code covers, or none when the code does not exist."""
+    # Both countries use five digits, so 28010 is Madrid and also Colima.
+    known = countries.get(city_key(country or ""))
+    rows = conn.execute(
+        "select cities from postal_codes where code=%s and country=any(%s)",
+        (code, [known] if known else ["MX", "ES"]),
+    ).fetchall()
+    return [city for row in rows for city in row["cities"]]
+
+
+def postal_check(conn, details):
+    """match, other_city or unknown. None while the code or the city is missing."""
+    if not details["postal_code"] or not details["city"]:
+        return None
+    cities = postal_cities(conn, details["postal_code"], details["country"])
+    if not cities:
+        return "unknown"
+    found = canonical(details["city"]) in {canonical(c) for c in cities}
+    return "match" if found else "other_city"
+
+
 base = """select a.*,c.phone_number,to_jsonb(d)-'application_id'-'updated_at' as details,
 (select count(*) from conversations v where v.application_id=a.id) as calls,
 array(select v.created_at from conversations v where v.application_id=a.id order by v.created_at) as called_at,
@@ -182,7 +245,8 @@ def listing(conn=Depends(db), who=Depends(user)):
 
 @app.get("/applications/{id}")
 def get(id: UUID, conn=Depends(db), who=Depends(user)):
-    return one(conn, base + " where a.id=%s", (id,))
+    a = one(conn, base + " where a.id=%s", (id,))
+    return {**a, "postal_check": postal_check(conn, a["details"])}
 
 
 class Details(BaseModel):
@@ -193,6 +257,7 @@ class Details(BaseModel):
     last_name: str | None = None
     country: str | None = None
     city: str | None = None
+    postal_code: str | None = None
     has_license: bool | None = Field(default=None, strict=True)
     availability: Literal["full-time", "part-time", "weekends"] | None = None
     preferred_schedule: (
@@ -231,6 +296,16 @@ def patch(
         )
     actor(conn, who, conversation_id, offset_ms)
     old = get(id, conn, who)["details"]
+    if "postal_code" in changes:
+        code = re.sub(r"[\s.-]", "", changes["postal_code"])
+        if not re.fullmatch(r"[0-9]{5}", code):
+            raise HTTPException(422, "Nothing saved. A postal code has five digits")
+        country = changes.get("country") or old["country"]
+        if not postal_cities(conn, code, country):
+            raise HTTPException(
+                422, f"Nothing saved. Postal code {code} does not exist there"
+            )
+        changes["postal_code"] = data.postal_code = code
     if (
         who == "voice_agent"
         and not correction
@@ -257,11 +332,27 @@ def patch(
             "update conversations set confirmed_at=null where application_id=%s and ended_at is null",
             (id,),
         )
-    return {
+    result = {
         "success": True,
         "saved": list(changes),
         "missing": [k for k, v in updated.items() if v is None],
     }
+    if {"postal_code", "city", "country"} & set(changes):
+        check = postal_check(conn, updated)
+        if check:
+            result["postal_check"] = check
+        if check == "other_city":
+            cities = postal_cities(conn, updated["postal_code"], updated["country"])
+            result["warning"] = (
+                f"Saved, but {updated['postal_code']} belongs to "
+                f"{' / '.join(cities[:3])}, not {updated['city']}. Ask which is right."
+            )
+        elif check == "unknown":
+            result["warning"] = (
+                f"Saved, but {updated['postal_code']} does not exist in "
+                f"{updated['country']}. Ask for the postal code again."
+            )
+    return result
 
 
 @app.get("/applications/{id}/logs")
@@ -336,41 +427,38 @@ def append(cid: UUID, turn: Turn, conn=Depends(db)):
     )
 
 
-def city_key(name):
-    plain = unicodedata.normalize("NFKD", name.casefold())
-    plain = "".join(c for c in plain if not unicodedata.combining(c))
-    return " ".join(re.sub(r"[^\w\s]", "", plain).split())
-
-
-# Common names for the same city. Both sides are compared through city_key.
-city_aliases = {
-    "cdmx": "ciudad de mexico",
-    "df": "ciudad de mexico",
-    "mexico df": "ciudad de mexico",
-    "mexico city": "ciudad de mexico",
-    "ciudad de mexico cdmx": "ciudad de mexico",
-    "gdl": "guadalajara",
-    "guadalajara jalisco": "guadalajara",
-    "mty": "monterrey",
-    "monterrey nuevo leon": "monterrey",
-    "bcn": "barcelona",
-}
-
-
-def in_service_area(city):
-    def canonical(name):
-        key = city_key(name)
-        return city_aliases.get(key, key)
-
-    areas = {canonical(x) for x in os.environ["SERVICE_AREAS"].split(",") if x.strip()}
-    return canonical(city) in areas
-
-
 class Result(BaseModel):
     summary: str
     confirmed: bool = False
     disagreements: list[str] = []
     verified: bool = False
+    # What the judge was asked and its score for each answer.
+    check: dict | None = None
+
+
+def fixed_rules(conn, d):
+    """The checks that need no model, kept with the call for the recruiter."""
+    rules = [
+        {"field": k, "ok": False, "note": "Missing"}
+        for k, v in d.items()
+        if v is None
+    ]
+    if d["has_license"] is not None:
+        note = "Current" if d["has_license"] else "No licence, unqualified"
+        rules.append({"field": "has_license", "ok": True, "note": note})
+    if d["city"]:
+        ok = in_service_area(d["city"])
+        note = "Hiring here" if ok else "Not a hiring city"
+        rules.append({"field": "city", "ok": ok, "note": note})
+    if check := postal_check(conn, d):
+        cities = postal_cities(conn, d["postal_code"], d["country"])
+        note = {
+            "match": "Matches the city",
+            "other_city": "Belongs to " + ", ".join(cities[:2]),
+            "unknown": "Does not exist",
+        }[check]
+        rules.append({"field": "postal_code", "ok": check == "match", "note": note})
+    return rules
 
 
 @app.post("/conversations/{cid}/complete", dependencies=[Depends(service)])
@@ -382,20 +470,24 @@ def complete(cid: UUID, result: Result, conn=Depends(db)):
     actor(conn, "system", cid)
     a = one(conn, base + " where a.id=%s for update of a", (aid,))
     d = a["details"]
+    evaluation = {**result.model_dump(), "rules": fixed_rules(conn, d)}
     conn.execute(
         "update conversations set ended_at=now(),summary=%s,confirmed_at=case when %s then now() end,evaluation=%s where id=%s",
-        (result.summary, result.confirmed, Jsonb(result.model_dump()), cid),
+        (result.summary, result.confirmed, Jsonb(evaluation), cid),
     )
     if a["status"] == "withdrawn":
         return {"closed": True}
-    if None in d.values():
+    missing = {k for k, v in d.items() if v is None}
+    # Calling again would not help someone who does not know their postal code.
+    if missing - {"postal_code"}:
         status, decision = "pending_retry", "incomplete"
     elif not result.verified or result.disagreements or not result.confirmed:
         status, decision = "human_review", "conflict"
     elif not d["has_license"]:
         status, decision = "completed", "unqualified"
-    elif not in_service_area(d["city"]):
-        # A name we do not recognise may be a misspelling or a nearby town.
+    elif not in_service_area(d["city"]) or postal_check(conn, d) != "match":
+        # An unrecognised name may be a misspelling or a nearby town. A person also
+        # checks a postal code that is missing or belongs to another city.
         status, decision = "human_review", "conflict"
     else:
         status, decision = "completed", "qualified"
@@ -426,12 +518,10 @@ def review(
 @app.post("/conversations/{cid}/audio")
 def upload(cid: UUID, file: UploadFile, conn=Depends(db), who=Depends(user)):
     conversation(cid, conn, who)
-    if (
-        not file.size
-        or file.size > 32 * 1024**2
-        or file.file.read(4) != bytes.fromhex("1a45dfa3")
-    ):
-        raise HTTPException(422, "Expected a WebM recording under 32 MB")
+    # The browser sends WebM. Phone calls arrive from the agent as WAV.
+    limit = {b"\x1a\x45\xdf\xa3": 32, b"RIFF": 100}.get(file.file.read(4), 0)
+    if not file.size or file.size > limit * 1024**2:
+        raise HTTPException(422, "Expected WebM under 32 MB or WAV under 100 MB")
     audio.mkdir(exist_ok=True)
     file.file.seek(0)
     with (audio / str(cid)).open("xb") as dest:
@@ -450,6 +540,12 @@ def recording(cid: UUID, who=Depends(user)):
     path = audio / str(cid)
     if not path.is_file():
         raise HTTPException(404)
+    with path.open("rb") as f:
+        kind = "wav" if f.read(4) == b"RIFF" else "webm"
     return FileResponse(
-        path, media_type="audio/webm", headers={"Cache-Control": "private, no-store"}
+        path,
+        media_type="audio/" + kind,
+        filename="call." + kind,
+        content_disposition_type="inline",
+        headers={"Cache-Control": "private, no-store"},
     )

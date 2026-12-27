@@ -1,10 +1,20 @@
 "use client";
 import { Suspense, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -16,12 +26,12 @@ import {
 import { Answers } from "@/components/answers";
 import { PersonSelect } from "@/components/person-select";
 import { Transcript } from "@/components/transcript";
-import { Page, useApplications } from "@/components/workspace";
+import { LiveDot, Page, useApplications } from "@/components/workspace";
 import { api, Application, candidatesOf, clock, finished, nameOf, Turn } from "@/lib/api";
 import { useCall } from "@/lib/use-call";
 
 function Call() {
-  const { apps, reload } = useApplications();
+  const { apps, live, reload } = useApplications();
   const router = useRouter();
   const params = useSearchParams();
   const [person, setPerson] = useState(params.get("candidate") || "new");
@@ -116,7 +126,7 @@ function Call() {
             <div className="h-[calc(100svh-150px)] min-h-96 overflow-y-auto p-6 pb-28">
               <Transcript turns={turns} speaking={call.speaking} live />
             </div>
-            <div className="absolute inset-x-0 bottom-5 mx-auto flex w-fit items-center gap-2 rounded-lg border bg-muted p-2">
+            <div className="absolute inset-x-0 bottom-5 mx-auto flex w-fit items-center gap-2 rounded-lg border bg-background p-2">
               <Button
                 variant="ghost"
                 aria-pressed={call.muted}
@@ -150,7 +160,12 @@ function Call() {
   return (
     <Page title="New call">
       {audio}
-      <Card className="max-w-xl">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+      <Card>
+        <CardHeader>
+          <CardTitle>Start a call</CardTitle>
+          <CardDescription>Talk to Ana Sofía from this browser.</CardDescription>
+        </CardHeader>
         <CardContent className="grid gap-5">
           <div className="grid gap-2">
             <Label htmlFor="person">Who to call</Label>
@@ -208,6 +223,44 @@ function Call() {
           )}
         </CardContent>
       </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Incoming calls</CardTitle>
+          <CardDescription>
+            {live.length
+              ? "Ana Sofía is on the phone now."
+              : "Waiting for calls. They appear here when Ana Sofía picks up."}
+          </CardDescription>
+        </CardHeader>
+        {live.length > 0 && (
+          <CardContent>
+            <ItemGroup className="gap-2">
+              {live.map((c) => {
+                const a = apps.find((x) => x.id === c.application_id);
+                return (
+                  <Item key={c.conversation_id} variant="outline" size="sm">
+                    <ItemMedia>
+                      <LiveDot />
+                    </ItemMedia>
+                    <ItemContent>
+                      <ItemTitle>{a ? nameOf(a) : "New applicant"}</ItemTitle>
+                      <ItemDescription>
+                        {a?.phone_number || "Hidden number"}, {clock(c.seconds * 1000)}
+                      </ItemDescription>
+                    </ItemContent>
+                    <ItemActions>
+                      <Button asChild size="sm">
+                        <Link href={"/applications/" + c.application_id}>Watch live</Link>
+                      </Button>
+                    </ItemActions>
+                  </Item>
+                );
+              })}
+            </ItemGroup>
+          </CardContent>
+        )}
+      </Card>
+      </div>
     </Page>
   );
 }

@@ -15,6 +15,7 @@ import {
   type RowData,
   type SortingState,
 } from "@tanstack/react-table";
+import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -48,11 +49,16 @@ export function SortHeader<T extends RowData>({
     <Button
       variant="ghost"
       size="sm"
-      className="-ml-3"
+      className="group/sort -ml-3 text-xs font-normal"
       onClick={() => column.toggleSorting(sorted === "asc")}
     >
       {children}
-      <Icon className="text-muted-foreground" />
+      <Icon
+        className={
+          "size-3" +
+          (sorted ? "" : " opacity-0 group-hover/sort:opacity-100 group-focus-visible/sort:opacity-100")
+        }
+      />
     </Button>
   );
 }
@@ -62,12 +68,16 @@ export function DataTable<T extends RowData>({
   data,
   empty,
   noun,
+  href,
 }: {
   columns: ColumnDef<Features, T, any>[];
   data: T[];
   empty: string;
   noun: string;
+  // Where a row leads. The name is also a link, for keyboards and screen readers.
+  href?: (row: T) => string;
 }) {
+  const router = useRouter();
   const [sorting, setSorting] = useState<SortingState>([]);
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 });
   const table = useTable({
@@ -103,7 +113,16 @@ export function DataTable<T extends RowData>({
           <TableBody>
             {rows.length ? (
               rows.map((row) => (
-                <TableRow key={row.id}>
+                <TableRow
+                  key={row.id}
+                  className={href && "cursor-pointer"}
+                  onClick={(e) => {
+                    if (!href || (e.target as HTMLElement).closest("a, button")) return;
+                    if (getSelection()?.toString()) return;
+                    if (e.metaKey || e.ctrlKey) window.open(href(row.original), "_blank");
+                    else router.push(href(row.original));
+                  }}
+                >
                   {row.getAllCells().map((cell) => (
                     <TableCell key={cell.id}>
                       <table.FlexRender cell={cell} />

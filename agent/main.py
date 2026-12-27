@@ -73,6 +73,10 @@ async def monitor(interview, ws, stop):
         log.error("Voice connection interrupted: %s", type(exc).__name__)
     finally:
         try:
+            await interview.save_recording()
+        except Exception as exc:
+            log.warning("Recording not saved: %s", type(exc).__name__)
+        try:
             await finish(interview.aid, interview.cid)
         finally:
             running.pop(interview.cid, None)
@@ -86,7 +90,7 @@ async def answer(call_id, number):
             return await phone.control(call_id, "reject", status_code=486)
         try:
             aid = (await api("POST", "/calls", json={"phone_number": number}))["id"]
-            ctx = await before_agent(aid)
+            ctx = await before_agent(aid) + phone.notice
             cid = (
                 await api(
                     "POST",
@@ -109,7 +113,7 @@ async def answer(call_id, number):
                     await phone.control(call_id, action, **body)
             return
         stop = asyncio.Event()
-        interview = Interview(aid, cid, False)
+        interview = Interview(aid, cid, False, phone=True)
         running[cid] = (stop, interview, asyncio.current_task())
         assessment = asyncio.create_task(monitor(interview, ws, stop))
         await interview.drained.wait()
@@ -178,6 +182,29 @@ async def start(offer: Offer):
         asyncio.create_task(monitor(interview, ws, stop)),
     )
     return {"conversation_id": cid, "sdp": sdp}
+
+
+@app.get("/calls", dependencies=[Depends(authorize)])
+def live_calls():
+    """Phone calls happening now, newest first."""
+    return [
+        {
+            "conversation_id": cid,
+            "application_id": interview.aid,
+            "seconds": interview.offset() // 1000,
+        }
+        for cid, (_, interview, _) in reversed(running.items())
+        if interview.phone and not interview.drained.is_set()
+    ]
+
+
+@app.get("/sessions/{cid}", dependencies=[Depends(authorize)])
+def current(cid: UUID):
+    """What is being said right now, for calls the browser is not part of."""
+    entry = running.get(str(cid))
+    if not entry or entry[1].drained.is_set():
+        return {"on_call": False, "speaking": ""}
+    return {"on_call": True, "speaking": entry[1].speaking}
 
 
 @app.delete("/sessions/{cid}", dependencies=[Depends(authorize)])

@@ -9,7 +9,7 @@ const stages: { label: string; statuses: string[]; text?: (a: Application) => st
   { label: "Pending to call", statuses: ["submitted"], text: () => "Waiting" },
   { label: "On a call", statuses: ["in_progress"], text: () => "Live" },
   {
-    label: "Call again",
+    label: "Call scheduled",
     statuses: ["pending_retry"],
     text: (a) => a.calls + (a.calls === 1 ? " call" : " calls"),
   },
@@ -26,7 +26,7 @@ const columns = column.columns([
     cell: ({ row }) => (
       <Link
         href={"/applications/" + row.original.latest.id}
-        className="font-medium underline-offset-4 hover:underline"
+        className="underline-offset-4 hover:underline"
       >
         {nameOf(row.original.latest)}
       </Link>
@@ -48,5 +48,13 @@ const columns = column.columns([
 
 // One row per person, one column per stage.
 export function StagesTable({ people, empty }: { people: Candidate[]; empty: string }) {
-  return <DataTable columns={columns} data={people} empty={empty} noun="candidates" />;
+  return (
+    <DataTable
+      columns={columns}
+      data={people}
+      empty={empty}
+      noun="candidates"
+      href={(c) => "/applications/" + c.latest.id}
+    />
+  );
 }

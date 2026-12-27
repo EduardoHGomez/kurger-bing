@@ -14,7 +14,7 @@ const columns = column.columns([
     cell: ({ row }) => (
       <Link
         href={"/applications/" + row.original.id}
-        className="font-medium underline-offset-4 hover:underline"
+        className="underline-offset-4 hover:underline"
       >
         {nameOf(row.original)}
       </Link>
@@ -46,5 +46,13 @@ const columns = column.columns([
 ]);
 
 export function ApplicationsTable({ rows, empty }: { rows: Application[]; empty: string }) {
-  return <DataTable columns={columns} data={rows} empty={empty} noun="applications" />;
+  return (
+    <DataTable
+      columns={columns}
+      data={rows}
+      empty={empty}
+      noun="applications"
+      href={(a) => "/applications/" + a.id}
+    />
+  );
 }

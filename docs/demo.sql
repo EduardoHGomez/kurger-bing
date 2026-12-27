@@ -133,3 +133,28 @@ update screening.conversations v set transcript=(
 from screening.application_details d
 where d.application_id=v.application_id and v.application_id::text like 'de000000-0000-4000-8000-%'
   and jsonb_array_length(v.transcript)>0;
+
+-- Postal codes for everyone who was called, in the answers and in what they said.
+-- Triggers stay off, so an old call does not get a change dated today.
+begin;
+set local session_replication_role=replica;
+with codes(city,code) as (values
+  ('Guadalajara','44100'),('Monterrey','64000'),('Ciudad de México','06600'),
+  ('Madrid','28001'),('Barcelona','08001'),('Valencia','46001')
+), filled as (
+  update screening.application_details d set postal_code=codes.code from codes
+  where d.city=codes.city and d.postal_code is null
+    and d.application_id::text like 'de000000-0000-4000-8000-%'
+    and exists(select 1 from screening.conversations v where v.application_id=d.application_id)
+  returning d.application_id,d.postal_code
+)
+update screening.conversations v set transcript=(
+  select jsonb_agg(case
+    when t->>'speaker'='candidate' and t->>'text' like '%quiero repartir en%' then
+      jsonb_set(t,'{text}',to_jsonb(regexp_replace(t->>'text','\.$',', código postal '||f.postal_code||'.')))
+    when t->>'text'='collect_information' and t->'args' ? 'city' then
+      jsonb_set(jsonb_set(t,'{args,postal_code}',to_jsonb(f.postal_code)),'{result,saved}',(t#>'{result,saved}')||'["postal_code"]')
+    else t end order by i)
+  from jsonb_array_elements(v.transcript) with ordinality as x(t,i))
+from filled f where f.application_id=v.application_id and jsonb_array_length(v.transcript)>0;
+commit;

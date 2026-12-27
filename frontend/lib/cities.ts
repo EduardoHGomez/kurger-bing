@@ -23,6 +23,20 @@ const places: Record<string, [number, number]> = {
   bilbao: [43.26, -2.93],
 };
 
+// One colour per city, the same on the globe, in its list and in the chart.
+const colors: Record<string, string> = {
+  madrid: "#f54a00",
+  monterrey: "#3b82f6",
+  valencia: "#ffb900",
+  guadalajara: "#55675b",
+  "ciudad de mexico": "#8ba4a9",
+  barcelona: "#3a5256",
+};
+export const cityColor = (name: string) => colors[plain(name)] || "#90a596";
+
+// Ana Sofía may save a country without its accent, and it is still one country.
+const countries: Record<string, string> = { mexico: "México", espana: "España", spain: "España" };
+
 export type City = {
   id: string;
   name: string;
@@ -42,7 +56,7 @@ export function citiesOf(apps: Application[]): City[] {
       found.set(key, {
         id: "city-" + key.replace(/[^a-z0-9]+/g, "-"),
         name,
-        country: String(details.country || ""),
+        country: countries[plain(String(details.country || ""))] || String(details.country || ""),
         count: 1,
         location: places[key],
       });

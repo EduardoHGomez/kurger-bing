@@ -4,11 +4,11 @@ from pathlib import Path
 
 from .client import api
 
-new_caller = Path(__file__).with_name("prompts") / "new_caller.md"
+prompts = Path(__file__).with_name("prompts")
 
 
 async def before_agent(aid):
-    """Build the session context, and lead the call when the number is new to us."""
+    """Pick the opening, proactive for a number new to us, and add the context."""
     app = await api("GET", f"/applications/{aid}")
     phone = app["phone_number"] or ""
     known = {k: v for k, v in app["details"].items() if v is not None}
@@ -18,4 +18,5 @@ async def before_agent(aid):
         {"today": date.today().isoformat(), "prefix": prefix, "answers": known},
         ensure_ascii=False,
     )
-    return data if recognized else new_caller.read_text() + "\n" + data
+    opening = "known_caller.md" if recognized else "new_caller.md"
+    return (prompts / opening).read_text() + "\n" + data

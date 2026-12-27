@@ -64,13 +64,12 @@ export function CallsCalendar({
             onSelect={onSelect}
             disabled={{ after: new Date() }}
             components={components}
-            classNames={{ week: "mt-4 flex w-full" }}
-            className="w-full p-0"
+            classNames={{ week: "mt-3 flex w-full" }}
+            className="mx-auto w-full max-w-64 p-0"
           />
         </Calls.Provider>
-        <p className="mt-6 text-sm text-muted-foreground">
-          Bars show each day’s calls, in the same colors as the chart. Pick a day to see who was
-          called.
+        <p className="mt-5 text-center text-sm text-muted-foreground">
+          Pick a day to see who was called.
         </p>
       </CardContent>
     </Card>

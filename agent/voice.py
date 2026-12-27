@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import httpx
 import websockets
 
+from . import recording
 from .client import api
 from .tools.collect_information import fields, save
 from .tools.update_information import update
@@ -39,16 +40,28 @@ def function(name, description, props, required=()):
     )
 
 
+reason = {
+    "reason": {
+        "type": "string",
+        "description": "En español y en una frase corta: qué dijo la persona que justifica estos datos.",
+    }
+}
 tools = [
     function(
         "collect_information",
-        "Save new answers right away. Omit unanswered fields. Dates YYYY-MM-DD.",
-        fields,
+        "Save new answers right away. Speak your next question first, then call this in the same response. For postal_code speak only its digits, call this and wait for the result before asking anything. Only call it with at least one answer. Omit unanswered fields. Dates YYYY-MM-DD.",
+        {**fields, **reason},
+        ["reason"],
     ),
-    function("update_information", "Apply only an explicit correction.", fields),
+    function(
+        "update_information",
+        "Apply only an explicit correction. Call it before speaking.",
+        {**fields, **reason},
+        ["reason"],
+    ),
     function(
         "verify_licence",
-        "Classify the verbatim reply to ¿Tienes licencia de conducir vigente? Do not paraphrase.",
+        "Check and save the verbatim reply to ¿Tienes licencia de conducir vigente? Do not paraphrase. After a clear yes or no, say your next question first, then call this in the same response.",
         {"answer": {"type": "string"}},
         ["answer"],
     ),
@@ -59,6 +72,34 @@ tools = [
         ["confirmed"],
     ),
 ]
+# Only Realtime reports when her last words have been played.
+hang_up = function(
+    "hang_up",
+    "End the call. Say a short goodbye first and call this in the same response. Only when the conversation is over: the person confirmed the recap and has nothing to add, cannot talk now, withdrew, or asked to end the call. Never while a question of yours is waiting for an answer.",
+    {**reason},
+    ["reason"],
+)
+
+
+unsaved = "Could not validate or save. Clarify the answer."
+
+
+def explain(response):
+    """The backend's own reason, so she knows what to ask again."""
+    try:
+        detail = response.json()["detail"]
+    except (ValueError, KeyError, TypeError):
+        return unsaved
+    return detail if isinstance(detail, str) else unsaved
+
+
+def spoken(response):
+    return " ".join(
+        part.get("transcript") or ""
+        for item in response.get("output", [])
+        if item["type"] == "message"
+        for part in item.get("content") or []
+    )
 
 
 def config(model, context):
@@ -98,17 +139,23 @@ def config(model, context):
     else:
         cfg.update(
             type="realtime",
-            tools=[{k: v for k, v in t.items() if k != "strict"} for t in tools],
-            reasoning={"effort": "low"},
+            tools=[{k: v for k, v in t.items() if k != "strict"} for t in [*tools, hang_up]],
+            reasoning={"effort": os.getenv("VOICE_REASONING") or "low"},
         )
+        cfg["audio"]["output"]["speed"] = float(os.getenv("VOICE_SPEED") or 1.1)
+        language = os.getenv("VOICE_LANGUAGE", "es")
         cfg["audio"]["input"] = {
-            "transcription": {"model": "gpt-realtime-whisper"},
+            "transcription": {
+                "model": "gpt-realtime-whisper",
+                # Short answers such as "Sí" were written down in other languages.
+                **({"language": language} if language else {}),
+            },
             "noise_reduction": {"type": "far_field"},
             "turn_detection": {
                 "type": "server_vad",
                 "threshold": 0.5,
                 "prefix_padding_ms": 300,
-                "silence_duration_ms": 500,
+                "silence_duration_ms": int(os.getenv("VOICE_SILENCE_MS") or 400),
             },
         }
     return cfg
@@ -148,16 +195,21 @@ async def negotiate(model, sdp, ctx):
 
 
 class Interview:
-    def __init__(self, aid, cid, live):
-        self.aid, self.cid, self.live = aid, cid, live
+    def __init__(self, aid, cid, live, phone=False):
+        self.aid, self.cid, self.live, self.phone = aid, cid, live, phone
         self.start = time.monotonic()
         self.starts = {}
-        self.licence = None
         self.pending = {}
         self.results = {}
         self.fragment = None
+        self.speaking = ""  # The words of the current turn, before it is saved.
         self.hearing = set()
+        self.formats = {}
+        self.said = {}  # When each turn began, until its audio arrives.
+        self.clips = []
         self.drained = asyncio.Event()
+        self.playing = None  # Whether she can still be heard. None until OpenAI says.
+        self.leaving = None  # Latest moment to hang up, once she said goodbye.
 
     def offset(self):
         return int((time.monotonic() - self.start) * 1000)
@@ -175,33 +227,56 @@ class Interview:
             await self.record(*self.fragment)
             self.fragment = None
 
-    async def execute(self, name, args):
+    async def execute(self, name, args, ms=None):
+        ms = self.offset() if ms is None else ms
         if name == "verify_licence":
             value = verify(args["answer"])
-            self.licence = {"yes": True, "no": False}.get(value)
-            return {"result": value}
+            if value == "unclear":
+                return {"result": value, "warning": "Ask for a yes or no."}
+            saved = await update(
+                self.aid, self.cid, ms, {"has_license": value == "yes"}
+            )
+            return {"result": value, **saved}
         if name == "withdraw_application":
             return await withdraw(self.aid, args.get("confirmed"))
         if name not in ("collect_information", "update_information"):
             return {"error": "Unknown tool"}
-        if "has_license" in args and (
-            self.licence is None or args["has_license"] is not self.licence
-        ):
-            return {"error": "Verify the current licence answer first"}
-        op = save if name == "collect_information" else update
-        result = await op(self.aid, self.cid, self.offset(), args)
         if "has_license" in args:
-            self.licence = None
-        return result
+            return {"error": "Use verify_licence for the licence answer"}
+        op = save if name == "collect_information" else update
+        # The reason stays in the transcript, next to the call that gave it.
+        values = {k: v for k, v in args.items() if k != "reason"}
+        return await op(self.aid, self.cid, ms, values)
+
+    def goodbye(self, words):
+        """Hang up once her last words have been heard."""
+        if not words.strip() or "?" in words:
+            return {"error": "Say goodbye without a question, then call hang_up."}
+        # Normally the end of the audio decides. This is the limit without that event.
+        self.leaving = time.monotonic() + 3 + len(words.split()) / 2
+        return {"success": True}
+
+    def left(self):
+        return self.leaving is not None and (
+            self.playing is False or time.monotonic() >= self.leaving
+        )
 
     async def event(self, msg, ws):
         e = msg["event"] if msg["type"] == "response.event" else msg
         kind = e["type"]
         if kind == "input_audio_buffer.speech_started":
-            self.starts[e["item_id"]] = e.get("audio_start_ms", self.offset())
+            # One clock for both sides. The audio clock can lag behind it, and then an
+            # answer would seem to come before its question.
+            self.starts[e["item_id"]] = self.offset()
             self.hearing.add(e["item_id"])
+            self.leaving = None  # They said something else, so stay.
+        elif kind == "output_audio_buffer.started":
+            self.playing = True
+        elif kind in ("output_audio_buffer.stopped", "output_audio_buffer.cleared"):
+            self.playing = False
         elif kind == "response.output_audio_transcript.delta":
             self.starts.setdefault(e["item_id"], self.offset())
+            self.speaking += e.get("delta", "")
         elif kind in (
             "session.input_transcript.delta",
             "session.output_transcript.delta",
@@ -216,11 +291,17 @@ class Interview:
             "conversation.item.input_audio_transcription.completed",
             "response.output_audio_transcript.done",
         ):
+            ms = self.starts.pop(e.get("item_id"), self.offset())
+            self.said[e.get("item_id")] = ms
             await self.record(
                 "candidate" if kind.startswith("conversation") else "assistant",
                 e.get("transcript", ""),
-                self.starts.pop(e.get("item_id"), self.offset()),
+                ms,
             )
+            if kind.startswith("response"):
+                self.speaking = ""
+            else:
+                await self.fetch(ws, e.get("item_id"))
             self.hearing.discard(e.get("item_id"))
         elif kind == "conversation.item.input_audio_transcription.failed":
             self.starts.pop(e.get("item_id"), None)
@@ -231,8 +312,20 @@ class Interview:
             self.pending.setdefault(
                 e.get("response_id") or msg.get("delegation_id"), []
             ).append(e["item"])
+        elif kind == "conversation.item.retrieved":
+            ms = self.said.pop(e["item"]["id"], None)
+            for part in e["item"].get("content") or []:
+                if ms is not None and part.get("audio"):
+                    side = "input" if e["item"]["role"] == "user" else "output"
+                    self.clips.append((ms, part["audio"], self.formats.get(side)))
+        elif kind in ("session.created", "session.updated"):
+            for side, value in (e["session"].get("audio") or {}).items():
+                self.formats[side] = (value.get("format") or {}).get("type")
         elif kind in ("response.completed", "response.done"):
             response = e["response"]
+            for item in response.get("output", []):
+                if item["type"] == "message":
+                    await self.fetch(ws, item.get("id"))
             calls = (
                 self.pending.pop(response.get("id"), [])
                 or self.pending.pop(msg.get("delegation_id"), [])
@@ -251,7 +344,12 @@ class Interview:
                     ms, args = self.offset(), {}
                     try:
                         args = json.loads(call["arguments"])
-                        result = await self.execute(call["name"], args)
+                        if call["name"] == "hang_up":
+                            result = self.goodbye(spoken(response))
+                        else:
+                            result = await self.execute(call["name"], args, ms)
+                    except httpx.HTTPStatusError as exc:
+                        result = {"success": False, "error": explain(exc.response)}
                     except (
                         ValueError,
                         KeyError,
@@ -261,7 +359,7 @@ class Interview:
                     ):
                         result = {
                             "success": False,
-                            "error": "Could not validate or save. Clarify the answer.",
+                            "error": unsaved,
                         }
                     self.results[key] = result
                     await self.record(
@@ -286,15 +384,43 @@ class Interview:
                         }
                     )
                 )
-            await ws.send(json.dumps({"type": "response.create"}))
+            # She usually asks the next question and saves in one go. Then she has
+            # nothing to add, and a second reply would only talk over the caller.
+            results = [self.results[c["call_id"]] for c in calls]
+            asked = not self.live and "?" in spoken(response)
+            if any("error" in r or "warning" in r for r in results):
+                self.leaving = None
+                await ws.send(json.dumps({"type": "response.create"}))
+            elif not asked and self.leaving is None:
+                await ws.send(json.dumps({"type": "response.create"}))
         elif kind == "error":
             log.warning("Voice event error %s", e.get("error", {}).get("code"))
+
+    async def fetch(self, ws, item_id):
+        """Ask for the audio of a phone turn. The browser records its own calls."""
+        if self.phone and item_id in self.said:
+            await ws.send(
+                json.dumps({"type": "conversation.item.retrieve", "item_id": item_id})
+            )
+
+    async def save_recording(self):
+        if not self.clips:
+            return
+        log.info("Recording %s turns, formats %s", len(self.clips), self.formats)
+        audio = await asyncio.to_thread(recording.build, self.clips)
+        await api(
+            "POST",
+            f"/conversations/{self.cid}/audio",
+            files={"file": ("call.wav", audio, "audio/wav")},
+        )
 
     async def run(self, ws, stop):
         stopped = None
         try:
             async with asyncio.timeout(1800):
                 while True:
+                    if self.left():
+                        stop.set()
                     if stop.is_set():
                         stopped = stopped or time.monotonic()
                         waited = time.monotonic() - stopped

@@ -11,6 +11,8 @@ export type GlobeMarker = {
   id: string
   location: [number, number]
   size: number
+  /** Red, green and blue from 0 to 1. Orange when left out. */
+  color?: [number, number, number]
   label?: string
 }
 

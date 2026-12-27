@@ -29,7 +29,25 @@ export type Conversation = {
   created_at: string;
   ended_at: string | null;
   confirmed_at: string | null;
-  evaluation: { disagreements: string[] } | null;
+  evaluation: {
+    disagreements?: string[];
+    confirmed?: boolean;
+    verified?: boolean;
+    rules?: { field: string; ok: boolean; note: string }[];
+    check?: Check | null;
+  } | null;
+};
+export type Check = {
+  model: string;
+  threshold: number;
+  at: string;
+  ms: number;
+  answers: { name: string; value: unknown; question: string; score: number }[];
+};
+export type LiveCall = {
+  conversation_id: string;
+  application_id: string;
+  seconds: number;
 };
 export type Change = {
   id: string;
@@ -46,6 +64,7 @@ export const labels: Record<string, string> = {
   last_name: "Surnames",
   country: "Country",
   city: "City",
+  postal_code: "Postal code",
   has_license: "Driver’s licence",
   availability: "Availability",
   preferred_schedule: "Preferred shift",
@@ -104,7 +123,7 @@ export const statusOf = (a: Application) =>
 export const statusLabels: Record<string, string> = {
   submitted: "Pending to call",
   in_progress: "On a call",
-  incomplete: "Call again",
+  incomplete: "Call scheduled",
   needs_review: "In review",
   qualified: "Qualified",
   unqualified: "Unqualified",

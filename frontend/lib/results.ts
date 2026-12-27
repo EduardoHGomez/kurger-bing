@@ -7,8 +7,8 @@ export const results = {
   qualified: { label: statusLabels.qualified, color: "var(--chart-2)" },
   incomplete: { label: statusLabels.incomplete, color: "var(--chart-3)" },
   needs_review: { label: statusLabels.needs_review, color: "var(--chart-4)" },
-  in_progress: { label: statusLabels.in_progress, color: "#a1a1aa" },
-  submitted: { label: statusLabels.submitted, color: "#d4d4d8" },
+  in_progress: { label: statusLabels.in_progress, color: "#3b82f6" },
+  submitted: { label: statusLabels.submitted, color: "#8ba4a9" },
   withdrawn: { label: statusLabels.withdrawn, color: "#71717a" },
 } satisfies ChartConfig;
 export type Result = keyof typeof results;
