@@ -1,0 +1,40 @@
+services:
+  backend:
+    build: .
+    command: uvicorn backend.main:app --host 0.0.0.0 --port 8000
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@supabase_db_fde-assignment:5432/postgres
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?run python3 setup_env.py}
+      SESSION_SECRET: ${SESSION_SECRET:?missing secret}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?missing secret}
+      SERVICE_AREAS: ${SERVICE_AREAS}
+    volumes: ["audio:/app/recordings"]
+    networks: [default, database]
+  agent:
+    build: .
+    command: uvicorn agent.main:app --host 0.0.0.0 --port 8001
+    depends_on: [backend]
+    ports: ["127.0.0.1:8001:8001"]
+    environment:
+      BACKEND_URL: http://backend:8000
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      VOICE_MODEL: ${VOICE_MODEL:-gpt-realtime-2.1}
+      VOICE_NAME: ${VOICE_NAME:-shimmer}
+      DELEGATED_MODEL: ${DELEGATED_MODEL:-gpt-6-luna}
+      JUDGE_MODEL: ${JUDGE_MODEL:-gpt-5-mini}
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-sazon}
+  frontend:
+    build: ./frontend
+    depends_on: [backend, agent]
+    ports: ["127.0.0.1:3000:3000"]
+networks:
+  database:
+    external: true
+    name: supabase_network_fde-assignment
+volumes:
+  audio:
