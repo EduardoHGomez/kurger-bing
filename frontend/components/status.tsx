@@ -7,11 +7,11 @@ const tones: Record<string, string> = {
   needs_review: "bg-chart-4/25 text-[#713f12]",
   incomplete: "bg-chart-3/15 text-chart-3",
 };
-export function Status({ a }: { a: Application }) {
+export function Status({ a, children }: { a: Application; children?: React.ReactNode }) {
   const key = statusOf(a);
   return (
     <Badge variant="secondary" className={tones[key]}>
-      {statusLabels[key] || key}
+      {children || statusLabels[key] || key}
     </Badge>
   );
 }

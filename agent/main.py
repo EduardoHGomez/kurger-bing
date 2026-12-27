@@ -3,22 +3,26 @@
 import asyncio
 import logging
 import os
+from contextlib import suppress
 from typing import Literal
 from uuid import UUID
 
 import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request
+from openai import InvalidWebhookSignatureError
 from pydantic import BaseModel, Field
 
+from . import phone
 from .client import api
 from .judge import evaluate
-from .middleware import context
+from .middleware import before_agent
 from .voice import Interview, drain_max, live_model, negotiate
 
 load_dotenv()
 app = FastAPI(title="Sazón · Voice")
 running = {}
+phone_calls = {}
 log = logging.getLogger("uvicorn.error")
 
 
@@ -74,13 +78,72 @@ async def monitor(interview, ws, stop):
             running.pop(interview.cid, None)
 
 
+async def answer(call_id, number):
+    """Take one phone call from ringing to the finished assessment."""
+    cid = None
+    try:
+        if len(phone_calls) > phone.max_calls:
+            return await phone.control(call_id, "reject", status_code=486)
+        try:
+            aid = (await api("POST", "/calls", json={"phone_number": number}))["id"]
+            ctx = await before_agent(aid)
+            cid = (
+                await api(
+                    "POST",
+                    f"/applications/{aid}/conversations",
+                    params={"model": phone.model},
+                )
+            )["id"]
+            ws = await phone.answer(call_id, ctx)
+        except Exception as exc:
+            log.warning("Phone call not answered: %s", type(exc).__name__)
+            if cid:
+                await api(
+                    "POST",
+                    f"/conversations/{cid}/complete",
+                    json={"summary": "Voice connection failed."},
+                )
+            # The call may already be accepted, so try both.
+            for action, body in (("reject", {"status_code": 486}), ("hangup", {})):
+                with suppress(httpx.HTTPError):
+                    await phone.control(call_id, action, **body)
+            return
+        stop = asyncio.Event()
+        interview = Interview(aid, cid, False)
+        running[cid] = (stop, interview, asyncio.current_task())
+        assessment = asyncio.create_task(monitor(interview, ws, stop))
+        await interview.drained.wait()
+        with suppress(httpx.HTTPError):
+            await phone.control(call_id, "hangup")
+        await assessment
+    finally:
+        phone_calls.pop(call_id, None)
+
+
+@app.post("/calls/incoming")
+async def incoming(req: Request):
+    if not os.getenv("OPENAI_WEBHOOK_SECRET"):
+        raise HTTPException(503, "Set OPENAI_WEBHOOK_SECRET to take phone calls.")
+    try:
+        event = phone.verified(await req.body(), req.headers)
+    except (InvalidWebhookSignatureError, ValueError) as exc:
+        raise HTTPException(400, "Invalid signature") from exc
+    if event["type"] == "realtime.call.incoming":
+        call_id = event["data"]["call_id"]
+        # OpenAI can deliver the same call twice. Reply at once and answer after.
+        if call_id not in phone_calls:
+            number = phone.caller(event["data"]["sip_headers"])
+            phone_calls[call_id] = asyncio.create_task(answer(call_id, number))
+    return {"ok": True}
+
+
 @app.post("/sessions", dependencies=[Depends(authorize)])
 async def start(offer: Offer):
     if not health()["configured"]:
         raise HTTPException(503, "Set OPENAI_API_KEY and restart the agent.")
     aid = str(offer.application_id)
     try:
-        ctx = await context(aid)
+        ctx = await before_agent(aid)
         cid = (
             await api(
                 "POST",

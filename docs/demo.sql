@@ -33,7 +33,7 @@ begin
       evaluation=jsonb_build_object('disagreements',case when rec.n=2 then '["has_license"]'::jsonb else '[]'::jsonb end),
       summary=case rec.n when 2 then 'No se confirmó si la licencia sigue vigente. Revisar antes de continuar.' when 3 then 'La llamada se interrumpió antes de confirmar el turno, la experiencia y la fecha de inicio.' when 6 then 'El candidato confirmó que actualmente no tiene licencia vigente.' else 'Licencia vigente y zona de reparto cubierta. Prefiere trabajar por la mañana y no tiene experiencia previa.' end,
       transcript=jsonb_build_array(
-      jsonb_build_object('ms',0,'speaker','assistant','text','Hola, soy Sofía, la asistente virtual de Grupo Sazón. ¿Tienes un minuto para hablar de tu solicitud?'),
+      jsonb_build_object('ms',0,'speaker','assistant','text','Hola, soy Ana Sofía, la asistente virtual de Grupo Sazón. ¿Tienes un minuto para hablar de tu solicitud?'),
       jsonb_build_object('ms',6500,'speaker','candidate','text','Sí, claro. Soy '||rec.first_name||' '||rec.last_name||' y quiero repartir en '||rec.city||', '||rec.country||'.'),
       jsonb_build_object('ms',11000,'speaker','tool','text','collect_information · first_name, last_name, city, country'),
       jsonb_build_object('ms',13000,'speaker','assistant','text','¿Tienes licencia de conducir vigente?'),
@@ -87,7 +87,7 @@ begin
         case when outcome<>'incomplete' then stamp+interval '38 seconds' end,case outcome when 'conflict' then '{"disagreements":["has_license"]}' else '{"disagreements":[]}' end::jsonb,
         case outcome when 'incomplete' then 'La llamada se cortó antes de completar los datos.' when 'unqualified' then 'El candidato confirmó que no tiene licencia vigente.' when 'conflict' then 'No quedó claro si la licencia sigue vigente. Revisar antes de continuar.' else 'Licencia vigente y zona de reparto cubierta. Sin experiencia previa.' end,
         jsonb_build_array(
-          jsonb_build_object('ms',0,'speaker','assistant','text',case attempt when 1 then 'Hola, soy Sofía, la asistente virtual de Grupo Sazón. ¿Tienes un minuto para hablar de tu solicitud?' else 'Hola, '||f||', soy Sofía de Grupo Sazón. Se cortó la llamada. ¿Seguimos con lo que falta?' end),
+          jsonb_build_object('ms',0,'speaker','assistant','text',case attempt when 1 then 'Hola, soy Ana Sofía, la asistente virtual de Grupo Sazón. ¿Tienes un minuto para hablar de tu solicitud?' else 'Hola, '||f||', soy Ana Sofía de Grupo Sazón. Se cortó la llamada. ¿Seguimos con lo que falta?' end),
           jsonb_build_object('ms',6500,'speaker','candidate','text',case attempt when 1 then 'Sí. Soy '||f||' '||l||' y quiero repartir en '||c||', '||k||'.' else 'Ahora no puedo, estoy trabajando.' end))
         ||case when attempt=2 then '[]'::jsonb else jsonb_build_array(
           jsonb_build_object('ms',11000,'speaker','tool','text','collect_information'),
@@ -98,6 +98,27 @@ begin
           jsonb_build_object('ms',32000,'speaker','assistant','text','Entonces, '||f||', quieres repartir en '||c||' y no tienes experiencia previa. ¿Es correcto?'),
           jsonb_build_object('ms',38000,'speaker','candidate','text','Sí, correcto.')) end);
     end loop;
+  end loop;
+end $$;
+
+-- People who applied but have not been called yet.
+do $$
+declare
+    rec record; person uuid; app_id uuid; stamp timestamptz;
+begin
+  perform set_config('screening.actor','demo',true);
+  for rec in select * from (values
+    (1,'Sergio','Molina','Valencia','España'),
+    (2,'Paola','Núñez','Guadalajara','México'),
+    (3,'Iván','Castro','Madrid','España'),
+    (4,'Renata','Solís','Monterrey','México')
+  ) as v(n,first_name,last_name,city,country) loop
+    app_id:=('de000000-0000-4000-8000-00000000020'||rec.n)::uuid;
+    if exists(select 1 from screening.applications where id=app_id) then continue; end if;
+    stamp:=now()-rec.n*interval '9 minutes';
+    insert into screening.candidates(created_at) values(stamp) returning id into person;
+    insert into screening.applications(id,candidate_id,created_at) values(app_id,person,stamp);
+    update screening.application_details set first_name=rec.first_name,last_name=rec.last_name,city=rec.city,country=rec.country where application_id=app_id;
   end loop;
 end $$;
 

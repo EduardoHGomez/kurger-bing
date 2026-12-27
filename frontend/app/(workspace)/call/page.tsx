@@ -4,7 +4,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -28,8 +27,6 @@ function Call() {
   const [person, setPerson] = useState(params.get("candidate") || "new");
   const [phone, setPhone] = useState("");
   const [model, setModel] = useState("gpt-realtime-2.1");
-  const [consent, setConsent] = useState(false);
-  const [record, setRecord] = useState(false);
   const [voice, setVoice] = useState<{ configured: boolean } | null>(null);
   const [voiceError, setVoiceError] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -190,19 +187,11 @@ function Call() {
               </SelectContent>
             </Select>
           </div>
-          <Label className="items-start font-normal">
-            <Checkbox checked={consent} onCheckedChange={(v) => setConsent(v === true)} />
-            The person agreed to send audio to OpenAI and save a transcript
-          </Label>
-          <Label className="items-start font-normal">
-            <Checkbox checked={record} onCheckedChange={(v) => setRecord(v === true)} />
-            They also agreed to save the recording (optional)
-          </Label>
           <Button
             size="lg"
             className="h-14 text-base"
-            disabled={!consent || !voice?.configured || call.status !== "idle"}
-            onClick={() => call.start({ application, model, record })}
+            disabled={!voice?.configured || call.status !== "idle"}
+            onClick={() => call.start({ application, model, record: false })}
           >
             <Phone />
             {call.status === "connecting" ? "Connecting…" : "Start call"}

@@ -44,8 +44,10 @@ export function StatusCard({ apps }: { apps: Application[] }) {
               </Tooltip>
             ))}
         </div>
-        <dl className="grid gap-3">
-          {resultKeys.map((k) => (
+        <dl className="grid gap-x-12 gap-y-3 sm:grid-cols-2">
+          {resultKeys
+            .filter((k) => count[k])
+            .map((k) => (
             <div key={k} className="flex items-center gap-2">
               <i
                 aria-hidden

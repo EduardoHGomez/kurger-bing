@@ -88,7 +88,7 @@ def config(model, context):
             "type": "responses",
             "responses": {
                 "model": os.environ["DELEGATED_MODEL"],
-                "instructions": "Apoya a Sofía en silencio. Usa las herramientas y devuelve resultados breves.\n"
+                "instructions": "Apoya a Ana Sofía en silencio. Usa las herramientas y devuelve resultados breves.\n"
                 + flow,
                 "tools": tools,
                 "parallel_tool_calls": False,

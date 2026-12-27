@@ -6,6 +6,7 @@ export type Application = {
   id: string;
   candidate_id: string;
   calls: number;
+  called_at: string[];
   details: Details;
   phone_number: string | null;
   status: string;
@@ -38,6 +39,7 @@ export type Change = {
   actor: string;
   created_at: string;
   offset_ms: number | null;
+  conversation_id: string | null;
 };
 export const labels: Record<string, string> = {
   first_name: "First name",
@@ -94,14 +96,18 @@ export function candidatesOf(apps: Application[]): Candidate[] {
 export const finished = (a: Application) =>
   a.status === "completed" || a.status === "withdrawn";
 export const statusOf = (a: Application) =>
-  a.status === "human_review" ? "needs_review" : a.decision || a.status;
+  a.status === "human_review"
+    ? "needs_review"
+    : a.status === "pending_retry"
+      ? "incomplete"
+      : a.decision || a.status;
 export const statusLabels: Record<string, string> = {
+  submitted: "Pending to call",
+  in_progress: "On a call",
+  incomplete: "Call again",
+  needs_review: "In review",
   qualified: "Qualified",
   unqualified: "Unqualified",
-  needs_review: "Needs review",
-  incomplete: "Incomplete",
-  in_progress: "In progress",
-  submitted: "Not called",
   withdrawn: "Withdrawn",
 };
 export const dateOf = (s: string) =>

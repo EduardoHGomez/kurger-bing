@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ApplicationsTable } from "@/components/applications-table";
+import { StatusCard } from "@/components/status-card";
 import { Page, useApplications } from "@/components/workspace";
 import { nameOf, statusLabels, statusOf } from "@/lib/api";
 
@@ -22,17 +23,22 @@ function Applications() {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const person = candidate && apps.find((a) => a.candidate_id === candidate);
-  const rows = apps.filter(
-    (a) =>
-      (!candidate || a.candidate_id === candidate) &&
-      (status === "all" || statusOf(a) === status) &&
-      [nameOf(a), a.phone_number, a.details.city]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.trim().toLowerCase()),
+  const rows = useMemo(
+    () =>
+      apps.filter(
+        (a) =>
+          (!candidate || a.candidate_id === candidate) &&
+          (status === "all" || statusOf(a) === status) &&
+          [nameOf(a), a.phone_number, a.details.city]
+            .join(" ")
+            .toLowerCase()
+            .includes(query.trim().toLowerCase()),
+      ),
+    [apps, candidate, status, query],
   );
   return (
     <Page title="Applications">
+      {!candidate && <StatusCard apps={apps} />}
       <div className="flex flex-wrap items-center gap-3">
         <Input
           type="search"

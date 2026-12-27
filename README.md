@@ -1,6 +1,6 @@
 # Grupo Sazón · Driver screening
 
-Sofía interviews delivery drivers in Spanish. A recruiter starts the interview in Chrome, then reviews the answers, transcript, corrections and screening outcome. This is a supervised browser demo with optional fictional applications.
+Ana Sofía interviews delivery drivers in Spanish. A recruiter starts the interview in Chrome, then reviews the answers, transcript, corrections and screening outcome. This is a supervised browser demo with optional fictional applications.
 
 ## Run locally
 
@@ -36,6 +36,15 @@ For voice, set `OPENAI_API_KEY` in the root `.env` and run `docker compose up -d
 
 Use fictional data on a trusted local network. App ports bind to loopback. The Supabase CLI can expose development Postgres on all interfaces at port 54322 with default credentials. Keep that port private. This setup has no production access controls, retention policy or tenant isolation.
 
+### Phone calls
+
+A DIDWW number can reach Ana Sofía through OpenAI's SIP connection. OpenAI announces each call to `POST /calls/incoming` on the agent (port 8001), which checks the signature, continues the caller's open application or creates one, answers and speaks first. At most three phone calls run at once. A number we don't know gets the proactive opening in `agent/prompts/new_caller.md`.
+
+1. In the OpenAI project, add a webhook for `realtime.call.incoming` pointing to `https://<public address>/calls/incoming`. Put its signing secret in `.env` as `OPENAI_WEBHOOK_SECRET` and run `docker compose up -d agent`.
+2. In DIDWW, create an inbound SIP trunk: user part = OpenAI project ID, host `sip.api.openai.com`, port 5061, TLS, SRTP, caller ID in E.164. Assign the number to it.
+
+Expose only the agent port, never the database. A real phone call has not been tested yet.
+
 ## Architecture
 
 ```mermaid
@@ -51,7 +60,7 @@ flowchart LR
     B --> V[(Local audio volume)]
 ```
 
-Next.js proxies both APIs. The interface uses stock shadcn/ui components and its default chart colours. Home shows application status, results per day and a calendar, Candidates lists people, Applications lists screenings, and each application holds its calls and transcripts. The agent handles [WebRTC negotiation](https://developers.openai.com/api/docs/guides/realtime-webrtc/) and opens a [server-side connection](https://developers.openai.com/api/docs/guides/realtime-server-controls/) to the same call. Audio travels directly between Chrome and OpenAI. Optional recording mixes both tracks in Chrome and uploads WebM after the conversation, up to 32 MiB.
+Next.js proxies both APIs. The interface uses stock shadcn/ui components and its default chart colours. Home shows calls per day, one row per candidate under the stage they are in, a calendar and a globe of candidate cities. Candidates lists people, Applications lists screenings with their status totals, and each application holds its calls, transcripts and change history. The screens refresh every three seconds. The globe is adapted from [Cult UI](https://www.cult-ui.com/docs/components/globe) and only marks the cities listed in `frontend/lib/cities.ts`. The agent handles [WebRTC negotiation](https://developers.openai.com/api/docs/guides/realtime-webrtc/) and opens a [server-side connection](https://developers.openai.com/api/docs/guides/realtime-server-controls/) to the same call. Audio travels directly between Chrome and OpenAI. Recording is off and has no switch in the interface. The code for it remains in `frontend/lib/use-call.ts`: it mixes both tracks in Chrome and uploads WebM after the conversation, up to 32 MiB.
 
 The agent keeps active sockets and pending tool calls in one worker for up to 30 minutes. It reloads saved answers on every interview. Only the backend connects to Postgres. LangChain runs the structured post-call assessment.
 
@@ -59,11 +68,13 @@ The agent keeps active sockets and pending tool calls in one worker for up to 30
 agent/
 ├── main.py                    Session lifecycle and completion
 ├── voice.py                   Model configuration, events and tool dispatch
+├── phone.py                   Incoming phone calls over SIP
 ├── judge.py                   Structured transcript assessment
-├── middleware.py              Application context, date and phone prefix
+├── middleware.py              before_agent: context, and the opening for new numbers
 ├── client.py                  Internal backend requests
 ├── prompts/
-│   ├── voice.md               Sofía's tone and boundaries
+│   ├── voice.md               Ana Sofía's tone and boundaries
+│   ├── new_caller.md          Proactive opening for a number we don't know
 │   └── judge.md               Evidence and confirmation rules
 ├── tools/
 │   ├── collect_information.py New answers

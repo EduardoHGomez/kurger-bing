@@ -1,10 +1,14 @@
 import asyncio
+import base64
 import hashlib
+import hmac
 import json
 import os
+import time
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -22,7 +26,7 @@ os.environ.update(
     ADMIN_PASSWORD_HASH="test:"
     + hashlib.scrypt(b"test-only", salt=b"test", n=2**14, r=8, p=1).hex(),
 )
-from agent import voice
+from agent import middleware, phone, voice
 from agent.tools.verify_licence import verify
 from backend.main import app, db, in_service_area
 
@@ -196,7 +200,13 @@ def test_city_names(monkeypatch):
     [
         (
             "yes",
-            ["Sí", "Sí, la tengo.", "Claro que sí", "Sí, está al día", "La tengo vigente"],
+            [
+                "Sí",
+                "Sí, la tengo.",
+                "Claro que sí",
+                "Sí, está al día",
+                "La tengo vigente",
+            ],
         ),
         (
             "no",
@@ -316,8 +326,6 @@ def test_events(live, monkeypatch):
 
 
 def test_realtime_webrtc_negotiation(monkeypatch):
-    import httpx
-
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     connect = AsyncMock()
     monkeypatch.setattr(voice.websockets, "connect", connect)
@@ -348,3 +356,141 @@ def test_realtime_webrtc_negotiation(monkeypatch):
         connect.await_args.args[0]
         == "wss://api.openai.com/v1/realtime?call_id=rtc_test"
     )
+
+
+def test_new_number_gets_proactive_opening(client, monkeypatch):
+    client.headers.update(internal)
+
+    async def api(method, path):
+        return client.request(method, path).json()
+
+    monkeypatch.setattr(middleware, "api", api)
+
+    def opening(aid):
+        return "Be proactive" in asyncio.run(middleware.before_agent(aid))
+
+    phone = {"phone_number": "+523300000001"}
+    first = client.post("/applications", json=phone).json()["id"]
+    assert opening(first)
+    # A second application from the same number is no longer a new caller.
+    second = client.post("/applications", json=phone).json()["id"]
+    assert not opening(second)
+    # Two people without a number are never matched to each other.
+    blank = client.post("/applications", json={}).json()["id"]
+    assert opening(blank)
+    client.patch(f"/applications/{blank}/details", json={"first_name": "Ana"})
+    assert not opening(blank)
+    path, _ = start(client)
+    assert not opening(path.split("/")[-1])
+
+
+def test_caller_number():
+    def number(value):
+        return phone.caller([{"name": "From", "value": value}])
+
+    assert number('"Ana" <sip:+523312345678@sip.example.com>;tag=1') == "+523312345678"
+    assert number("sip:5213312345678@sip.example.com") == "+523312345678"
+    assert number("<sip:+34600111222;user=phone@x>") == "+34600111222"
+    assert number("<sip:anonymous@anonymous.invalid>") is None
+    assert phone.caller([]) is None
+
+
+def test_calls_match_the_open_application(client):
+    assert client.post("/calls", json={}).status_code == 403
+    client.headers.update(internal)
+    data = {"phone_number": "+523300000002"}
+    first = client.post("/calls", json=data).json()
+    assert client.post("/calls", json=data).json()["id"] == first["id"]
+    client.post(f"/applications/{first['id']}/withdraw")
+    again = client.post("/calls", json=data).json()
+    assert again["id"] != first["id"]
+    assert again["candidate_id"] == first["candidate_id"]
+    assert client.post("/calls", json=data).json()["id"] == again["id"]
+    hidden = [client.post("/calls", json={}).json()["id"] for _ in range(2)]
+    assert hidden[0] != hidden[1]
+
+
+def signed(body, secret, age=0):
+    stamp = str(int(time.time()) - age)
+    mac = hmac.new(secret, f"wh_1.{stamp}.{body}".encode(), hashlib.sha256).digest()
+    return {
+        "webhook-id": "wh_1",
+        "webhook-timestamp": stamp,
+        "webhook-signature": "v1," + base64.b64encode(mac).decode(),
+    }
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_phone_call(client, monkeypatch, fails):
+    """A signed webhook is answered once, saved, hung up and assessed."""
+    from agent import main as agent
+
+    secret = b"test-webhook-secret"
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv(
+        "OPENAI_WEBHOOK_SECRET", "whsec_" + base64.b64encode(secret).decode()
+    )
+
+    async def api(method, path, **kw):
+        r = client.request(method, path, headers=internal, **kw)
+        r.raise_for_status()
+        return r.json()
+
+    for module in (agent, middleware, voice):
+        monkeypatch.setattr(module, "api", api)
+    control, ws = AsyncMock(), AsyncMock()
+    said = dict(
+        type="response.output_audio_transcript.done", item_id="1", transcript="Hola"
+    )
+    ws.recv.side_effect = [json.dumps(said), json.dumps({"type": "session.closed"})]
+    connect = AsyncMock(return_value=ws, side_effect=OSError if fails else None)
+    monkeypatch.setattr(phone, "control", control)
+    monkeypatch.setattr(phone.websockets, "connect", connect)
+    monkeypatch.setattr(
+        agent, "evaluate", AsyncMock(return_value={"summary": "s", "confirmed": False})
+    )
+    body = json.dumps(
+        dict(
+            type="realtime.call.incoming",
+            data=dict(
+                call_id="rtc_1",
+                sip_headers=[{"name": "From", "value": "<sip:+523300000003@x>"}],
+            ),
+        )
+    )
+
+    async def run():
+        transport = httpx.ASGITransport(app=agent.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            for bad in (
+                {},
+                signed(body, b"wrong"),
+                signed(body, secret, age=3600),
+            ):
+                r = await c.post("/calls/incoming", content=body, headers=bad)
+                assert r.status_code == 400
+            assert not agent.phone_calls
+            headers = signed(body, secret)
+            for _ in range(2):
+                r = await c.post("/calls/incoming", content=body, headers=headers)
+                assert r.status_code == 200
+            await asyncio.wait_for(asyncio.gather(*agent.phone_calls.values()), 5)
+
+    asyncio.run(run())
+    assert not agent.phone_calls and not agent.running
+    actions = [c.args[1] for c in control.await_args_list]
+    assert actions == ["accept"] + (["reject", "hangup"] if fails else ["hangup"])
+    accepted = control.await_args_list[0].kwargs
+    assert accepted["type"] == "realtime" and "Be proactive" in accepted["instructions"]
+    app_row = client.post(
+        "/calls", headers=internal, json={"phone_number": "+523300000003"}
+    ).json()
+    calls = client.get(
+        f"/applications/{app_row['id']}/conversations", headers=internal
+    ).json()
+    assert len(calls) == 1 and calls[0]["ended_at"]
+    if not fails:
+        assert json.loads(ws.send.await_args_list[0].args[0]) == {
+            "type": "response.create"
+        }
+        assert calls[0]["transcript"][0]["text"] == "Hola"

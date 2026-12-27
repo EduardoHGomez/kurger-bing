@@ -21,6 +21,7 @@ services:
       BACKEND_URL: http://backend:8000
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_WEBHOOK_SECRET: ${OPENAI_WEBHOOK_SECRET:-}
       VOICE_MODEL: ${VOICE_MODEL:-gpt-realtime-2.1}
       VOICE_NAME: ${VOICE_NAME:-shimmer}
       DELEGATED_MODEL: ${DELEGATED_MODEL:-gpt-6-luna}

@@ -6,7 +6,7 @@ import { clock, Turn } from "@/lib/api";
 
 const speakers: Record<string, string> = {
   candidate: "Candidate",
-  assistant: "Sofía",
+  assistant: "Ana Sofía",
   tool: "Tool call",
 };
 
@@ -165,7 +165,7 @@ export function Transcript({
       )}
       {!turns.length && !speaking && (
         <p className="text-muted-foreground">
-          {live ? "Waiting for Sofía to speak…" : "Nothing was said in this call."}
+          {live ? "Waiting for Ana Sofía to speak…" : "Nothing was said in this call."}
         </p>
       )}
       {turns.map((t, i) => {
@@ -209,7 +209,7 @@ export function Transcript({
         <div className="grid grid-cols-[48px_minmax(0,1fr)] gap-4 sm:gap-8">
           <span />
           <div>
-            <div className="text-sm text-muted-foreground">Sofía</div>
+            <div className="text-sm text-muted-foreground">Ana Sofía</div>
             <p lang="es" className="mt-1">
               {speaking}
             </p>

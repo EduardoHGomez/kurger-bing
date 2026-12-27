@@ -3,58 +3,59 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Stock shadcn variables. Colours come from its default chart palette. */
+/* Stock shadcn theme (neutral). */
 :root {
-  --radius: 0.375rem;
-  --background: #ffffff;
-  --foreground: #0a0a0b;
-  --card: #ffffff;
-  --card-foreground: #0a0a0b;
-  --popover: #ffffff;
-  --popover-foreground: #0a0a0b;
-  --primary: oklch(0.398 0.07 227.392);
-  --primary-foreground: #ffffff;
-  --secondary: #eaeaec;
-  --secondary-foreground: #0a0a0b;
-  --muted: #f4f4f5;
-  --muted-foreground: #6b6b76;
-  --accent: #e9f3f2;
-  --accent-foreground: #1f4456;
-  --destructive: #c2410c;
-  --border: #eaeaec;
-  --input: #d4d4d8;
-  --ring: oklch(0.398 0.07 227.392);
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
-  --sidebar: #f4f4f5;
-  --sidebar-foreground: #0a0a0b;
-  --sidebar-primary: oklch(0.398 0.07 227.392);
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #eaeaec;
-  --sidebar-accent-foreground: #0a0a0b;
-  --sidebar-border: #eaeaec;
-  --sidebar-ring: oklch(0.398 0.07 227.392);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
 }
 
 /* Used by the transcript, which is always dark. */
 .dark {
-  --background: #14262b;
+  --background: #1e4229;
   --foreground: #ffffff;
-  --muted: #22363b;
-  --muted-foreground: #b9c4c5;
-  --accent: #30474d;
+  --muted: #16331f;
+  --muted-foreground: #cfd9cc;
+  --accent: #2f5a3b;
   --accent-foreground: #ffffff;
-  --border: #3a5157;
-  --input: #56707a;
+  --border: #48694f;
+  --input: #6d8a72;
 }
 
 @theme inline {
   --font-sans: "Figtree Variable", Arial, sans-serif;
-  --radius-sm: calc(var(--radius) - 2px);
-  --radius-md: var(--radius);
-  --radius-lg: calc(var(--radius) + 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -78,6 +79,7 @@
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -100,10 +102,10 @@
   }
 }
 
-/* Sofía's panel, used wherever a conversation is shown. */
+/* Ana Sofía's panel, used wherever a conversation is shown. */
 @utility night {
-  background-color: #14262b;
+  background-color: #1e4229;
   background-image:
-    radial-gradient(60% 420px at 90% 0%, #7a5a48 0%, transparent 75%),
-    radial-gradient(70% 480px at 10% 0%, #3f6a70 0%, transparent 80%);
+    radial-gradient(70% 480px at 0% 0%, #4e6646 0%, transparent 100%),
+    linear-gradient(180deg, #355738 0%, #12382b 100%);
 }

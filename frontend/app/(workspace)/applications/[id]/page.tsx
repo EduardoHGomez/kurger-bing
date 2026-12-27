@@ -14,16 +14,15 @@ import {
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Answers } from "@/components/answers";
+import { ChangeHistory } from "@/components/change-history";
 import { Status } from "@/components/status";
 import { Transcript } from "@/components/transcript";
 import { Page, useApplications } from "@/components/workspace";
 import {
   api,
   Change,
-  clock,
   Conversation,
   dateOf,
-  display,
   finished,
   labels,
   nameOf,
@@ -126,7 +125,7 @@ export default function ApplicationPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <TabsList>
               <TabsTrigger value="calls">Calls ({calls?.length ?? a.calls})</TabsTrigger>
-              <TabsTrigger value="changes">Changes ({changes.length})</TabsTrigger>
+              <TabsTrigger value="changes">Change history</TabsTrigger>
             </TabsList>
             {call && calls!.length > 1 && (
               <Select value={call.id} onValueChange={setSelected}>
@@ -172,21 +171,7 @@ export default function ApplicationPage() {
             )}
           </TabsContent>
           <TabsContent value="changes">
-            <ul className="divide-y rounded-md border text-sm">
-              {changes.map((l) => (
-                <li key={l.id} className="grid gap-1 p-4">
-                  <span>
-                    {labels[l.field_name] || l.field_name}: {display(l.previous_value)} →{" "}
-                    {display(l.new_value)}
-                  </span>
-                  <span className="text-muted-foreground">
-                    {dateOf(l.created_at)}, {display(l.actor)}
-                    {l.offset_ms !== null && ", at " + clock(l.offset_ms)}
-                  </span>
-                </li>
-              ))}
-              {!changes.length && <li className="p-4 text-muted-foreground">No changes yet.</li>}
-            </ul>
+            <ChangeHistory changes={changes} />
           </TabsContent>
         </Tabs>
       </div>

@@ -145,8 +145,33 @@ def create(data: New, conn=Depends(db), who=Depends(user)):
     )
 
 
+class Caller(BaseModel):
+    phone_number: str | None = Field(default=None, pattern=r"^\+[1-9]\d{6,14}$")
+
+
+@app.post("/calls", dependencies=[Depends(service)])
+def call(data: Caller, conn=Depends(db)):
+    """Continue the caller's latest open application, or start a new one."""
+    if data.phone_number:
+        conn.execute("select pg_advisory_xact_lock(hashtext(%s))", (data.phone_number,))
+        found = conn.execute(
+            """select a.id,a.candidate_id,a.status from applications a
+          join candidates c on c.id=a.candidate_id where c.phone_number=%s
+          order by a.status='withdrawn', a.created_at desc limit 1""",
+            (data.phone_number,),
+        ).fetchone()
+        if found and found["status"] != "withdrawn":
+            return found
+        if found:
+            return create(New(candidate_id=found["candidate_id"]), conn, None)
+    return create(New(phone_number=data.phone_number), conn, None)
+
+
 base = """select a.*,c.phone_number,to_jsonb(d)-'application_id'-'updated_at' as details,
-(select count(*) from conversations v where v.application_id=a.id) as calls
+(select count(*) from conversations v where v.application_id=a.id) as calls,
+array(select v.created_at from conversations v where v.application_id=a.id order by v.created_at) as called_at,
+exists(select 1 from applications o join candidates p on p.id=o.candidate_id
+  where o.id<>a.id and (p.id=c.id or p.phone_number=c.phone_number)) as applied_before
 from applications a join candidates c on c.id=a.candidate_id join application_details d on d.application_id=a.id"""
 
 

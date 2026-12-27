@@ -4,17 +4,17 @@ A recruiter launches a browser interview for a delivery driver. The goal is to c
 
 ## Interview
 
-1. Obtain permission to send audio and save a transcript. Recording is a separate opt-in. Sofía introduces herself and checks whether the candidate has time.
+1. Obtain permission to send audio and save a transcript. Recording is a separate opt-in. Ana Sofía introduces herself and checks whether the candidate has time.
 2. Ask one question per turn. A +52 or +34 prefix offers context only. Ask where the candidate wants to work. Always collect the full name in one question and clarify ambiguous surnames.
 3. Save clear answers immediately. Acknowledge success only after the tool returns. Clarify ambiguity up to twice. Leave an unresolved field blank and continue.
 4. Ask whether the licence is current. The deterministic tool classifies the wording supplied by the model. It cannot verify a government document. An unclear response requires clarification.
 5. Recap every field and wait for explicit confirmation. Apply corrections, recap again and explain that recruiting may follow up. Confirm withdrawal separately.
 
-> **Sofía** — Para comenzar, ¿en qué país te gustaría repartir?  
+> **Ana Sofía** — Para comenzar, ¿en qué país te gustaría repartir?  
 > **Candidate** — En México, en Guadalajara.  
-> **Sofía** — Perfecto, Guadalajara. ¿Me compartes tu nombre completo?  
+> **Ana Sofía** — Perfecto, Guadalajara. ¿Me compartes tu nombre completo?  
 > **Candidate** — Ana María García López.  
-> **Sofía** — Gracias, Ana María. ¿Tienes licencia de conducir vigente?
+> **Ana Sofía** — Gracias, Ana María. ¿Tienes licencia de conducir vigente?
 
 One answer fills both location fields. The next fills first_name and last_name together. If Ana later changes her city, the update tool preserves the earlier value in the audit history.
 

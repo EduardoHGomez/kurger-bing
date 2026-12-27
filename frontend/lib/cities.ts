@@ -1,0 +1,51 @@
+import { Application } from "@/lib/api";
+
+const plain = (s: string) =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
+// Cities outside this list still count, they just have no dot on the globe.
+const places: Record<string, [number, number]> = {
+  guadalajara: [20.67, -103.35],
+  monterrey: [25.69, -100.32],
+  "ciudad de mexico": [19.43, -99.13],
+  puebla: [19.04, -98.2],
+  queretaro: [20.59, -100.39],
+  leon: [21.12, -101.68],
+  tijuana: [32.51, -117.04],
+  merida: [20.97, -89.62],
+  cancun: [21.16, -86.85],
+  madrid: [40.42, -3.7],
+  barcelona: [41.39, 2.17],
+  valencia: [39.47, -0.38],
+  sevilla: [37.39, -5.98],
+  zaragoza: [41.65, -0.89],
+  malaga: [36.72, -4.42],
+  bilbao: [43.26, -2.93],
+};
+
+export type City = {
+  id: string;
+  name: string;
+  country: string;
+  count: number;
+  location?: [number, number];
+};
+export function citiesOf(apps: Application[]): City[] {
+  const found = new Map<string, City>();
+  for (const { details } of apps) {
+    if (!details.city) continue;
+    const name = String(details.city);
+    const key = plain(name);
+    const known = found.get(key);
+    if (known) known.count++;
+    else
+      found.set(key, {
+        id: "city-" + key.replace(/[^a-z0-9]+/g, "-"),
+        name,
+        country: String(details.country || ""),
+        count: 1,
+        location: places[key],
+      });
+  }
+  return [...found.values()].sort((a, b) => b.count - a.count);
+}

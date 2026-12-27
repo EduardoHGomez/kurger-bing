@@ -1,29 +1,79 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
+import { createColumnHelper } from "@tanstack/react-table";
 import { Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { DataTable, Features, SortHeader } from "@/components/data-table";
 import { Status } from "@/components/status";
 import { Page, useApplications } from "@/components/workspace";
-import { candidatesOf, display, nameOf } from "@/lib/api";
+import { Candidate, candidatesOf, display, nameOf, statusLabels, statusOf } from "@/lib/api";
+
+const column = createColumnHelper<Features, Candidate>();
+const columns = column.columns([
+  column.accessor((c) => nameOf(c.latest), {
+    id: "name",
+    sortFn: "text",
+    header: ({ column }) => <SortHeader column={column}>Name</SortHeader>,
+    cell: ({ row }) => (
+      <Link
+        href={"/applications?candidate=" + row.original.id}
+        className="font-medium underline-offset-4 hover:underline"
+      >
+        {nameOf(row.original.latest)}
+      </Link>
+    ),
+  }),
+  column.accessor((c) => c.latest.phone_number || "—", { id: "phone", header: "Phone" }),
+  column.accessor((c) => display(c.latest.details.city), {
+    id: "city",
+    sortFn: "text",
+    header: ({ column }) => <SortHeader column={column}>City</SortHeader>,
+  }),
+  column.accessor((c) => c.applications.length, {
+    id: "applications",
+    sortFn: "basic",
+    header: ({ column }) => <SortHeader column={column}>Applications</SortHeader>,
+  }),
+  column.accessor("calls", {
+    sortFn: "basic",
+    header: ({ column }) => <SortHeader column={column}>Calls</SortHeader>,
+  }),
+  column.accessor((c) => statusLabels[statusOf(c.latest)] || "", {
+    id: "status",
+    sortFn: "text",
+    header: ({ column }) => <SortHeader column={column}>Latest status</SortHeader>,
+    cell: ({ row }) => <Status a={row.original.latest} />,
+  }),
+  column.display({
+    id: "call",
+    header: () => <span className="sr-only">Call</span>,
+    cell: ({ row }) => (
+      <div className="text-right">
+        <Button asChild variant="outline" size="sm">
+          <Link href={"/call?candidate=" + row.original.id}>
+            <Phone />
+            Call
+          </Link>
+        </Button>
+      </div>
+    ),
+  }),
+]);
 
 export default function CandidatesPage() {
   const { apps, ready } = useApplications();
   const [query, setQuery] = useState("");
-  const people = candidatesOf(apps).filter((c) =>
-    [nameOf(c.latest), c.latest.phone_number, c.latest.details.city]
-      .join(" ")
-      .toLowerCase()
-      .includes(query.trim().toLowerCase()),
+  const people = useMemo(
+    () =>
+      candidatesOf(apps).filter((c) =>
+        [nameOf(c.latest), c.latest.phone_number, c.latest.details.city]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+      ),
+    [apps, query],
   );
   return (
     <Page title="Candidates">
@@ -35,59 +85,12 @@ export default function CandidatesPage() {
         onChange={(e) => setQuery(e.target.value)}
         className="max-w-xs"
       />
-      <div className="overflow-hidden rounded-md border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Phone</TableHead>
-              <TableHead>City</TableHead>
-              <TableHead>Applications</TableHead>
-              <TableHead>Calls</TableHead>
-              <TableHead>Latest status</TableHead>
-              <TableHead>
-                <span className="sr-only">Call</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {people.map((c) => (
-              <TableRow key={c.id}>
-                <TableCell className="font-medium">
-                  <Link
-                    href={"/applications?candidate=" + c.id}
-                    className="underline-offset-4 hover:underline"
-                  >
-                    {nameOf(c.latest)}
-                  </Link>
-                </TableCell>
-                <TableCell>{c.latest.phone_number || "—"}</TableCell>
-                <TableCell>{display(c.latest.details.city)}</TableCell>
-                <TableCell>{c.applications.length}</TableCell>
-                <TableCell>{c.calls}</TableCell>
-                <TableCell>
-                  <Status a={c.latest} />
-                </TableCell>
-                <TableCell className="text-right">
-                  <Button asChild variant="outline" size="sm">
-                    <Link href={"/call?candidate=" + c.id}>
-                      <Phone />
-                      Call
-                    </Link>
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!people.length && (
-              <TableRow>
-                <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
-                  {!ready ? "Loading…" : apps.length ? "No candidates match." : "No candidates yet."}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
+      <DataTable
+        columns={columns}
+        data={people}
+        noun="candidates"
+        empty={!ready ? "Loading…" : apps.length ? "No candidates match." : "No candidates yet."}
+      />
     </Page>
   );
 }

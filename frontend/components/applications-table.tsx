@@ -1,59 +1,50 @@
 "use client";
 import Link from "next/link";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { createColumnHelper } from "@tanstack/react-table";
+import { DataTable, Features, SortHeader } from "@/components/data-table";
 import { Status } from "@/components/status";
-import { Application, dateOf, display, nameOf } from "@/lib/api";
+import { Application, dateOf, display, nameOf, statusLabels, statusOf } from "@/lib/api";
+
+const column = createColumnHelper<Features, Application>();
+const columns = column.columns([
+  column.accessor(nameOf, {
+    id: "candidate",
+    sortFn: "text",
+    header: ({ column }) => <SortHeader column={column}>Candidate</SortHeader>,
+    cell: ({ row }) => (
+      <Link
+        href={"/applications/" + row.original.id}
+        className="font-medium underline-offset-4 hover:underline"
+      >
+        {nameOf(row.original)}
+      </Link>
+    ),
+  }),
+  column.accessor((a) => display(a.details.city), {
+    id: "city",
+    sortFn: "text",
+    header: ({ column }) => <SortHeader column={column}>City</SortHeader>,
+  }),
+  column.accessor((a) => display(a.details.has_license), { id: "licence", header: "Licence" }),
+  column.accessor("calls", {
+    sortFn: "basic",
+    header: ({ column }) => <SortHeader column={column}>Calls</SortHeader>,
+  }),
+  column.accessor((a) => statusLabels[statusOf(a)] || statusOf(a), {
+    id: "status",
+    sortFn: "text",
+    header: ({ column }) => <SortHeader column={column}>Status</SortHeader>,
+    cell: ({ row }) => <Status a={row.original} />,
+  }),
+  column.accessor("created_at", {
+    sortFn: "text",
+    header: ({ column }) => <SortHeader column={column}>Applied</SortHeader>,
+    cell: ({ row }) => (
+      <span className="text-muted-foreground">{dateOf(row.original.created_at)}</span>
+    ),
+  }),
+]);
 
 export function ApplicationsTable({ rows, empty }: { rows: Application[]; empty: string }) {
-  return (
-    <div className="overflow-hidden rounded-md border">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Candidate</TableHead>
-            <TableHead>City</TableHead>
-            <TableHead>Licence</TableHead>
-            <TableHead>Calls</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Applied</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((a) => (
-            <TableRow key={a.id}>
-              <TableCell className="font-medium">
-                <Link
-                  href={"/applications/" + a.id}
-                  className="underline-offset-4 hover:underline"
-                >
-                  {nameOf(a)}
-                </Link>
-              </TableCell>
-              <TableCell>{display(a.details.city)}</TableCell>
-              <TableCell>{display(a.details.has_license)}</TableCell>
-              <TableCell>{a.calls}</TableCell>
-              <TableCell>
-                <Status a={a} />
-              </TableCell>
-              <TableCell className="text-muted-foreground">{dateOf(a.created_at)}</TableCell>
-            </TableRow>
-          ))}
-          {!rows.length && (
-            <TableRow>
-              <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
-                {empty}
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-    </div>
-  );
+  return <DataTable columns={columns} data={rows} empty={empty} noun="applications" />;
 }
