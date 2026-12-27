@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { api } from "@/lib/api";
+import { api, LiveCall } from "@/lib/api";
 
 type Session = {
   pc: RTCPeerConnection;
@@ -13,7 +13,7 @@ type Session = {
 export type CallStatus = "idle" | "connecting" | "live" | "closing";
 
 // Browser side of a call. Audio goes straight to OpenAI, tools run in the agent.
-export function useCall(onFinished: () => void) {
+export function useCall(calls: LiveCall[], onFinished: () => void) {
   const [status, setStatus] = useState<CallStatus>("idle");
   const [error, setError] = useState("");
   const [cid, setCid] = useState("");
@@ -153,17 +153,15 @@ export function useCall(onFinished: () => void) {
       setStatus("idle");
     }
   }
-  // Ana Sofía can hang up too. The agent knows when, so ask it while the call is open.
+  // Ana Sof can hang up too. The call then leaves the list the agent sends.
   const hangUp = useRef(end);
   hangUp.current = end;
+  const listed = useRef("");
   useEffect(() => {
     if (status !== "live" || !cid) return;
-    const id = setInterval(async () => {
-      const now = await api<{ on_call: boolean }>("/voice/sessions/" + cid).catch(() => null);
-      if (now && !now.on_call) void hangUp.current();
-    }, 1000);
-    return () => clearInterval(id);
-  }, [status, cid]);
+    if (calls.some((c) => c.conversation_id === cid)) listed.current = cid;
+    else if (listed.current === cid) void hangUp.current();
+  }, [status, cid, calls]);
   function toggleMute() {
     const track = session.current?.mic.getAudioTracks()[0];
     if (!track) return;

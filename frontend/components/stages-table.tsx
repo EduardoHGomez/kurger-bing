@@ -6,16 +6,16 @@ import { Status } from "@/components/status";
 import { Application, Candidate, nameOf } from "@/lib/api";
 
 const stages: { label: string; statuses: string[]; text?: (a: Application) => string }[] = [
-  { label: "Pending to call", statuses: ["submitted"], text: () => "Waiting" },
-  { label: "On a call", statuses: ["in_progress"], text: () => "Live" },
+  { label: "Pending to call", statuses: ["pending"], text: () => "Waiting" },
+  { label: "On a call", statuses: ["on_call"], text: () => "Live" },
   {
     label: "Call scheduled",
-    statuses: ["pending_retry"],
+    statuses: ["scheduled"],
     text: (a) => a.calls + (a.calls === 1 ? " call" : " calls"),
   },
-  { label: "In review", statuses: ["human_review"], text: () => "To review" },
+  { label: "In review", statuses: ["needs_review"], text: () => "To review" },
   // Shows the result itself: qualified, unqualified or withdrawn.
-  { label: "Completed", statuses: ["completed", "withdrawn"] },
+  { label: "Completed", statuses: ["qualified", "unqualified", "withdrawn"] },
 ];
 
 const column = createColumnHelper<Features, Candidate>();

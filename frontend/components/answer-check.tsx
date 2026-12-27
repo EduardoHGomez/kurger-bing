@@ -135,7 +135,7 @@ export function AnswerCheck({ call, a }: { call?: Conversation; a: Application }
       {check ? (
         <details className="rounded-md border p-4">
           <summary className="cursor-pointer">
-            Decisions API log
+            Judge log
             <span className="text-muted-foreground">
               {" "}
               · {check.model}, {dateOf(check.at)}, {(check.ms / 1000).toFixed(1)} s

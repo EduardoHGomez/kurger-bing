@@ -10,8 +10,8 @@ begin
   perform set_config('screening.actor','demo',true);
   for rec in select * from (values
     (1,'Ana','García López','Guadalajara','México','qualified','full-time'),
-    (2,'Mateo','Ruiz Vega','Madrid','España','conflict','weekends'),
-    (3,'Valeria','Cruz','Monterrey','México','incomplete','part-time'),
+    (2,'Mateo','Ruiz Vega','Madrid','España','needs_review','weekends'),
+    (3,'Valeria','Cruz','Monterrey','México','scheduled','part-time'),
     (4,'Lucas','Martín','Barcelona','España','qualified','full-time'),
     (5,'Daniela','Santos','Ciudad de México','México','qualified','part-time'),
     (6,'Nicolás','López','Valencia','España','unqualified','weekends')
@@ -27,13 +27,13 @@ begin
     update screening.application_details set first_name=rec.first_name,last_name=rec.last_name,country=rec.country,city=rec.city,
      has_license=rec.n<>6,availability=rec.hours,preferred_schedule=case when rec.n<>3 then 'morning' end,
      delivery_experience=case when rec.n<>3 then '{}'::jsonb end,start_date=case when rec.n<>3 then current_date+10 end where application_id=app_id;
-    update screening.applications set status=case rec.n when 2 then 'human_review' when 3 then 'pending_retry' else 'completed' end,decision=rec.outcome where id=app_id;
+    update screening.applications set stage=case rec.outcome when 'needs_review' then 'review' when 'scheduled' then 'reach_out' else 'decision' end,status=rec.outcome where id=app_id;
     update screening.conversations set ended_at=stamp+interval '40 seconds',
       confirmed_at=case when rec.n not in (2,3) then stamp+interval '38 seconds' end,
       evaluation=jsonb_build_object('disagreements',case when rec.n=2 then '["has_license"]'::jsonb else '[]'::jsonb end),
       summary=case rec.n when 2 then 'No se confirmó si la licencia sigue vigente. Revisar antes de continuar.' when 3 then 'La llamada se interrumpió antes de confirmar el turno, la experiencia y la fecha de inicio.' when 6 then 'El candidato confirmó que actualmente no tiene licencia vigente.' else 'Licencia vigente y zona de reparto cubierta. Prefiere trabajar por la mañana y no tiene experiencia previa.' end,
       transcript=jsonb_build_array(
-      jsonb_build_object('ms',0,'speaker','assistant','text','Hola, soy Ana Sofía, la asistente virtual de Grupo Sazón. ¿Tienes un minuto para hablar de tu solicitud?'),
+      jsonb_build_object('ms',0,'speaker','assistant','text','Hola, soy Ana Sof, la asistente virtual de Grupo Sazón. ¿Tienes un minuto para hablar de tu solicitud?'),
       jsonb_build_object('ms',6500,'speaker','candidate','text','Sí, claro. Soy '||rec.first_name||' '||rec.last_name||' y quiero repartir en '||rec.city||', '||rec.country||'.'),
       jsonb_build_object('ms',11000,'speaker','tool','text','collect_information · first_name, last_name, city, country'),
       jsonb_build_object('ms',13000,'speaker','assistant','text','¿Tienes licencia de conducir vigente?'),
@@ -61,7 +61,7 @@ begin
     -- The last 30 fall within the past week.
     stamp:=now()-case when n<=34 then make_interval(days=>1+(n*n*5+n*3)%29, mins=>(n*37)%400)
       else make_interval(days=>(array[0,1,1,1,1,2,2,2,2,2,3,3,3,3,4,4,4,4,4,4,5,5,5,5,5,6,6,6,6,6])[n-34], mins=>(n*37)%200) end;
-    outcome:=case when n>34 and n%8=0 then 'conflict' when n%7 in (0,3) then 'incomplete' when n%5 in (1,3) then 'unqualified' else 'qualified' end;
+    outcome:=case when n>34 and n%8=0 then 'needs_review' when n%7 in (0,3) then 'scheduled' when n%5 in (1,3) then 'unqualified' else 'qualified' end;
     f:=firsts[1+n%15]; l:=lasts[1+(n*4)%11];
     k:=case when n%2=0 then 'México' else 'España' end;
     c:=case when k='México' then (array['Guadalajara','Monterrey','Ciudad de México'])[1+n%3] else (array['Madrid','Barcelona','Valencia'])[1+n%3] end;
@@ -76,25 +76,25 @@ begin
     insert into screening.applications(id,candidate_id,created_at) values(app_id,person,stamp);
     update screening.application_details set first_name=f,last_name=l,country=k,city=c,has_license=lic,
       availability=(array['full-time','part-time','weekends'])[1+n%3],
-      preferred_schedule=case when outcome<>'incomplete' then (array['morning','evening','flexible'])[1+n%3] end,
-      delivery_experience=case when outcome<>'incomplete' then '{}'::jsonb end,
-      start_date=case when outcome<>'incomplete' then stamp::date+14 end where application_id=app_id;
-    update screening.applications set status=case outcome when 'incomplete' then 'pending_retry' when 'conflict' then 'human_review' else 'completed' end,decision=outcome where id=app_id;
+      preferred_schedule=case when outcome<>'scheduled' then (array['morning','evening','flexible'])[1+n%3] end,
+      delivery_experience=case when outcome<>'scheduled' then '{}'::jsonb end,
+      start_date=case when outcome<>'scheduled' then stamp::date+14 end where application_id=app_id;
+    update screening.applications set stage=case outcome when 'needs_review' then 'review' when 'scheduled' then 'reach_out' else 'decision' end,status=outcome where id=app_id;
     -- Unfinished applications have two attempts.
-    for attempt in 1..case outcome when 'incomplete' then 2 else 1 end loop
+    for attempt in 1..case outcome when 'scheduled' then 2 else 1 end loop
       insert into screening.conversations(application_id,model,created_at,ended_at,confirmed_at,evaluation,summary,transcript)
       values(app_id,'Sample interview',stamp+(attempt-1)*interval '3 hours',stamp+(attempt-1)*interval '3 hours'+interval '40 seconds',
-        case when outcome<>'incomplete' then stamp+interval '38 seconds' end,case outcome when 'conflict' then '{"disagreements":["has_license"]}' else '{"disagreements":[]}' end::jsonb,
-        case outcome when 'incomplete' then 'La llamada se cortó antes de completar los datos.' when 'unqualified' then 'El candidato confirmó que no tiene licencia vigente.' when 'conflict' then 'No quedó claro si la licencia sigue vigente. Revisar antes de continuar.' else 'Licencia vigente y zona de reparto cubierta. Sin experiencia previa.' end,
+        case when outcome<>'scheduled' then stamp+interval '38 seconds' end,case outcome when 'needs_review' then '{"disagreements":["has_license"]}' else '{"disagreements":[]}' end::jsonb,
+        case outcome when 'scheduled' then 'La llamada se cortó antes de completar los datos.' when 'unqualified' then 'El candidato confirmó que no tiene licencia vigente.' when 'needs_review' then 'No quedó claro si la licencia sigue vigente. Revisar antes de continuar.' else 'Licencia vigente y zona de reparto cubierta. Sin experiencia previa.' end,
         jsonb_build_array(
-          jsonb_build_object('ms',0,'speaker','assistant','text',case attempt when 1 then 'Hola, soy Ana Sofía, la asistente virtual de Grupo Sazón. ¿Tienes un minuto para hablar de tu solicitud?' else 'Hola, '||f||', soy Ana Sofía de Grupo Sazón. Se cortó la llamada. ¿Seguimos con lo que falta?' end),
+          jsonb_build_object('ms',0,'speaker','assistant','text',case attempt when 1 then 'Hola, soy Ana Sof, la asistente virtual de Grupo Sazón. ¿Tienes un minuto para hablar de tu solicitud?' else 'Hola, '||f||', soy Ana Sof de Grupo Sazón. Se cortó la llamada. ¿Seguimos con lo que falta?' end),
           jsonb_build_object('ms',6500,'speaker','candidate','text',case attempt when 1 then 'Sí. Soy '||f||' '||l||' y quiero repartir en '||c||', '||k||'.' else 'Ahora no puedo, estoy trabajando.' end))
         ||case when attempt=2 then '[]'::jsonb else jsonb_build_array(
           jsonb_build_object('ms',11000,'speaker','tool','text','collect_information'),
           jsonb_build_object('ms',13000,'speaker','assistant','text','¿Tienes licencia de conducir vigente?'),
-          jsonb_build_object('ms',16000,'speaker','candidate','text',case when outcome='conflict' then 'Creo que sí.' when lic then 'Sí, está vigente.' else 'No, todavía no.' end),
-          jsonb_build_object('ms',17000,'speaker','tool','text','verify_licence','args',jsonb_build_object('answer',case when outcome='conflict' then 'Creo que sí.' when lic then 'Sí, está vigente.' else 'No, todavía no.' end),'result',jsonb_build_object('result',case when outcome='conflict' then 'unclear' when lic then 'yes' else 'no' end))) end
-        ||case when outcome='incomplete' then '[]'::jsonb else jsonb_build_array(
+          jsonb_build_object('ms',16000,'speaker','candidate','text',case when outcome='needs_review' then 'Creo que sí.' when lic then 'Sí, está vigente.' else 'No, todavía no.' end),
+          jsonb_build_object('ms',17000,'speaker','tool','text','verify_licence','args',jsonb_build_object('answer',case when outcome='needs_review' then 'Creo que sí.' when lic then 'Sí, está vigente.' else 'No, todavía no.' end),'result',jsonb_build_object('result',case when outcome='needs_review' then 'unclear' when lic then 'yes' else 'no' end))) end
+        ||case when outcome='scheduled' then '[]'::jsonb else jsonb_build_array(
           jsonb_build_object('ms',32000,'speaker','assistant','text','Entonces, '||f||', quieres repartir en '||c||' y no tienes experiencia previa. ¿Es correcto?'),
           jsonb_build_object('ms',38000,'speaker','candidate','text','Sí, correcto.')) end);
     end loop;

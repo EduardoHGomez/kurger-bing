@@ -1,0 +1,15 @@
+# Builds both images at the same time.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -t, "$_REPO/python:$_TAG", .]
+    waitFor: ["-"]
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --build-arg=BACKEND_URL=http://127.0.0.1:8000
+      - --build-arg=AGENT_URL=http://127.0.0.1:8001
+      - -t
+      - $_REPO/frontend:$_TAG
+      - frontend
+    waitFor: ["-"]
+images: ["$_REPO/python:$_TAG", "$_REPO/frontend:$_TAG"]

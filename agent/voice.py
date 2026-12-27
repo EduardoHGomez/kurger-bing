@@ -5,20 +5,18 @@ import json
 import logging
 import os
 import time
-from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 import websockets
 
-from . import recording
+from . import live, recording
 from .client import api
 from .tools.collect_information import fields, save
 from .tools.update_information import update
 from .tools.verify_licence import verify
 from .tools.withdraw_application import withdraw
 
-root = Path(__file__).parent
 live_model = "gpt-live-1.2"
 log = logging.getLogger("uvicorn.error")
 # After hang-up, listen at least this long, and at most this long, for last words.
@@ -102,12 +100,10 @@ def spoken(response):
     )
 
 
-def config(model, context):
-    voice = (root / "prompts/voice.md").read_text()
-    flow = (root / "skills/screening.md").read_text() + "\n" + context
+def config(model, instructions):
     cfg = {
         "model": model,
-        "instructions": voice + "\n" + flow,
+        "instructions": instructions,
         "audio": {"output": {"voice": os.getenv("VOICE_NAME", "shimmer")}},
     }
     if model == live_model:
@@ -129,8 +125,8 @@ def config(model, context):
             "type": "responses",
             "responses": {
                 "model": os.environ["DELEGATED_MODEL"],
-                "instructions": "Apoya a Ana Sofía en silencio. Usa las herramientas y devuelve resultados breves.\n"
-                + flow,
+                "instructions": "Apoya a Ana Sof en silencio. Usa las herramientas y devuelve resultados breves.\n"
+                + instructions,
                 "tools": tools,
                 "parallel_tool_calls": False,
                 "reasoning": {"effort": "medium"},
@@ -139,7 +135,9 @@ def config(model, context):
     else:
         cfg.update(
             type="realtime",
-            tools=[{k: v for k, v in t.items() if k != "strict"} for t in [*tools, hang_up]],
+            tools=[
+                {k: v for k, v in t.items() if k != "strict"} for t in [*tools, hang_up]
+            ],
             reasoning={"effort": os.getenv("VOICE_REASONING") or "low"},
         )
         cfg["audio"]["output"]["speed"] = float(os.getenv("VOICE_SPEED") or 1.1)
@@ -221,6 +219,10 @@ class Interview:
                 f"/conversations/{self.cid}",
                 json={"speaker": speaker, "text": text, "ms": ms, **tool},
             )
+            live.publish("saved", conversation_id=self.cid, application_id=self.aid)
+
+    def say(self):
+        live.publish("speaking", conversation_id=self.cid, text=self.speaking)
 
     async def flush(self):
         if self.fragment:
@@ -277,6 +279,7 @@ class Interview:
         elif kind == "response.output_audio_transcript.delta":
             self.starts.setdefault(e["item_id"], self.offset())
             self.speaking += e.get("delta", "")
+            self.say()
         elif kind in (
             "session.input_transcript.delta",
             "session.output_transcript.delta",
@@ -300,6 +303,7 @@ class Interview:
             )
             if kind.startswith("response"):
                 self.speaking = ""
+                self.say()
             else:
                 await self.fetch(ws, e.get("item_id"))
             self.hearing.discard(e.get("item_id"))

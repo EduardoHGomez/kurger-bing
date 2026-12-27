@@ -1,4 +1,4 @@
-.PHONY: up down db test demo tunnel dev
+.PHONY: up down db test demo index tunnel dev deploy destroy
 db:
 	@docker inspect -f '{{.State.Running}}' supabase_db_fde-assignment 2>/dev/null | grep -q true || supabase db start
 	supabase migration up
@@ -7,6 +7,9 @@ up: db
 	docker compose up -d --build
 demo:
 	docker exec -i supabase_db_fde-assignment psql -v ON_ERROR_STOP=1 -U postgres -d postgres < docs/demo.sql
+# Adds the saved applications to search. New calls are added when they end.
+index:
+	docker compose run --rm --no-deps agent python -m agent.search
 down:
 	docker compose down
 	supabase stop
@@ -29,3 +32,20 @@ dev: db
 	uv run uvicorn agent.main:app --port 8001 --reload --reload-dir agent & \
 	(cd frontend && npx next dev -H 127.0.0.1 -p 3000) & \
 	wait
+
+# Production. Every command names its own project, so other gcloud work is safe.
+# Deploying ends a call in progress. It uses the files on this machine, not Git.
+PROJECT ?= sazon-screening-d41745
+REGION ?= us-central1
+IMAGES = $(REGION)-docker.pkg.dev/$(PROJECT)/sazon
+GCLOUD = CLOUDSDK_ACTIVE_CONFIG_NAME=personal gcloud --project=$(PROJECT)
+TAG := $(shell date +%Y%m%d-%H%M%S)
+deploy:
+	$(GCLOUD) builds submit --config=deploy/cloudbuild.yaml --substitutions=_REPO=$(IMAGES),_TAG=$(TAG) .
+	sed -e 's#REPO/#$(IMAGES)/#; s#:TAG#:$(TAG)#; s#PROJECT#$(PROJECT)#g; s#:REGION:#:$(REGION):#' deploy/service.yaml \
+		| $(GCLOUD) run services replace - --region=$(REGION)
+	$(GCLOUD) run services describe sazon --region=$(REGION) --format='value(status.url)'
+
+# Shuts down the whole project: app, database, recordings and keys. Asks first.
+destroy:
+	$(GCLOUD) projects delete $(PROJECT)

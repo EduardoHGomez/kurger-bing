@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { FileText, Home, LogOut, Phone, Users } from "lucide-react";
@@ -23,15 +23,20 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 import { Login } from "@/components/login";
+import logo from "@/components/logo.svg";
 import { api, Application, candidatesOf, LiveCall, nameOf } from "@/lib/api";
+import { LiveListeners, LiveMessage, openLive } from "@/lib/use-live";
 
 const Data = createContext<{
   apps: Application[];
+  // Every call happening now, and the ones that came by phone.
+  calls: LiveCall[];
   live: LiveCall[];
   ready: boolean;
   reload: () => Promise<void>;
 }>({
   apps: [],
+  calls: [],
   live: [],
   ready: false,
   reload: async () => {},
@@ -49,7 +54,9 @@ export function Workspace({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const [auth, setAuth] = useState<boolean | null>(null);
   const [apps, setApps] = useState<Application[]>([]);
-  const [live, setLive] = useState<LiveCall[]>([]);
+  const [calls, setCalls] = useState<LiveCall[]>([]);
+  const live = useMemo(() => calls.filter((c) => c.phone), [calls]);
+  const [listeners] = useState(() => new Set<(m: LiveMessage) => void>());
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const seen = useRef("");
@@ -78,34 +85,30 @@ export function Workspace({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (auth) void reload();
   }, [auth, reload]);
-  // Answers, cities and results show up on every screen as calls happen.
+  // Someone can phone in at any moment, whatever screen is open. The agent pushes
+  // what changed, and the data is then read from the backend.
   useEffect(() => {
     if (!auth) return;
-    const id = setInterval(() => {
-      if (!document.hidden) void reload();
-    }, 3000);
-    return () => clearInterval(id);
-  }, [auth, reload]);
-
-  // Someone can phone in at any moment, whatever screen is open.
-  useEffect(() => {
-    if (!auth) return;
-    let ids = "";
-    const check = async () => {
-      if (document.hidden) return;
-      const next = await api<LiveCall[]>("/voice/calls").catch(() => []);
-      const now = next.map((c) => c.conversation_id).join();
-      // Load the new application before showing its call.
-      if (now !== ids) await reload();
-      ids = now;
-      setLive(next);
-    };
-    const id = setInterval(check, 1000);
+    let turn = 0;
+    const close = openLive((m) => {
+      listeners.forEach((listen) => listen(m));
+      if (m.type === "saved") void reload();
+      if (m.type === "calls") {
+        // Load the new application before showing its call.
+        const mine = ++turn;
+        void reload().then(() => mine === turn && setCalls(m.calls));
+      }
+    }, reload);
+    // Changes made in another tab show up on return.
+    const back = () => !document.hidden && void reload();
+    document.addEventListener("visibilitychange", back);
     return () => {
-      clearInterval(id);
-      setLive([]);
+      turn = -1;
+      close();
+      document.removeEventListener("visibilitychange", back);
+      setCalls([]);
     };
-  }, [auth, reload]);
+  }, [auth, reload, listeners]);
 
   if (auth === null) return null;
   if (!auth) return <Login onEnter={() => setAuth(true)} />;
@@ -115,23 +118,20 @@ export function Workspace({ children }: { children: React.ReactNode }) {
     "/applications": apps.length,
   };
   return (
-    <Data.Provider value={{ apps, live, ready, reload }}>
+    <Data.Provider value={{ apps, calls, live, ready, reload }}>
+      <LiveListeners.Provider value={listeners}>
       <SidebarProvider>
         <Sidebar collapsible="icon">
           <SidebarHeader>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton size="lg" asChild>
+                <SidebarMenuButton size="lg" asChild className="h-16">
                   <Link href="/">
-                    <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary font-semibold text-sidebar-primary-foreground">
-                      S
-                    </span>
-                    <span className="grid flex-1 text-left text-sm leading-tight">
-                      <span className="truncate font-medium">Grupo Sazón</span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        Driver screening
-                      </span>
-                    </span>
+                    <img
+                      src={logo.src}
+                      alt="Sazón MX, home"
+                      className="h-14 w-auto group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:w-8"
+                    />
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -187,6 +187,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
           {children}
         </SidebarInset>
       </SidebarProvider>
+      </LiveListeners.Provider>
     </Data.Provider>
   );
 }

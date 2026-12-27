@@ -24,10 +24,17 @@ import {
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { Change, clock, Conversation, dateOf, display, labels, statusLabels } from "@/lib/api";
 
-const outcomes = ["status", "decision"];
+const outcomes = ["stage", "status", "decision"];
 const order = Object.keys(labels);
 const values: Record<string, string> = {
   ...statusLabels,
+  reach_out: "Reach out",
+  call: "Call",
+  review: "Review",
+  decision: "Decision",
+  // Changes made before stage and status were separate.
+  submitted: "Pending to call",
+  in_progress: "On a call",
   pending_retry: "Call scheduled",
   human_review: "In review",
   completed: "Completed",
@@ -73,12 +80,19 @@ function eventsOf(changes: Change[]): Event[] {
   return events;
 }
 
+const outcomeOf = (changes: Change[]) =>
+  changes.find((c) => c.field_name === "decision" && c.new_value != null) ||
+  changes.find((c) => c.field_name === "status") ||
+  changes[0];
+const isResult = (c: Change) =>
+  c.field_name === "decision" || ["qualified", "unqualified"].includes(String(c.new_value));
+
 function titleOf({ outcome, changes }: Event) {
   if (outcome) {
     const last =
-      changes.find((c) => c.field_name === "decision" && c.new_value != null) || changes[0];
+      outcomeOf(changes);
     return (
-      (last.field_name === "decision" ? "Result: " : "Moved to ") +
+      (isResult(last) ? "Result: " : "Moved to ") +
       show(last.field_name, last.new_value)
     );
   }
@@ -94,6 +108,9 @@ const looks: Record<string, [LucideIcon, string]> = {
   incomplete: [PhoneMissed, "bg-chart-3 text-white"],
   pending_retry: [PhoneMissed, "bg-chart-3 text-white"],
   conflict: [Eye, "bg-chart-4 text-black"],
+  scheduled: [PhoneMissed, "bg-chart-3 text-white"],
+  needs_review: [Eye, "bg-chart-4 text-black"],
+  on_call: [Phone, "bg-[#3b82f6] text-white"],
   human_review: [Eye, "bg-chart-4 text-black"],
   in_progress: [Phone, "bg-[#3b82f6] text-white"],
   withdrawn: [Ban, "bg-[#71717a] text-white"],
@@ -104,7 +121,7 @@ function lookOf({ outcome, changes }: Event): [LucideIcon, string] {
       ? [Pencil, "bg-[#db2777] text-white"]
       : [ClipboardList, "bg-[#4d666a] text-white"];
   const last =
-    changes.find((c) => c.field_name === "decision" && c.new_value != null) || changes[0];
+    outcomeOf(changes);
   return looks[String(last.new_value)] || [Flag, "bg-muted"];
 }
 
@@ -122,7 +139,7 @@ export function ChangeHistory({ changes, calls }: { changes: Change[]; calls: Co
   if (!changes.length)
     return (
       <p className="rounded-md border p-6 text-sm text-muted-foreground">
-        No changes yet. Answers appear here as Ana Sofía saves them.
+        No changes yet. Answers appear here as Ana Sof saves them.
       </p>
     );
   return (

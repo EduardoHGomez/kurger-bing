@@ -14,7 +14,7 @@ import {
 import { ApplicationsTable } from "@/components/applications-table";
 import { StatusCard } from "@/components/status-card";
 import { Page, useApplications } from "@/components/workspace";
-import { nameOf, statusLabels, statusOf } from "@/lib/api";
+import { nameOf, statusLabels } from "@/lib/api";
 
 function Applications() {
   const { apps, ready } = useApplications();
@@ -29,7 +29,7 @@ function Applications() {
       apps.filter(
         (a) =>
           (!candidate || a.candidate_id === candidate) &&
-          (status === "all" || statusOf(a) === status) &&
+          (status === "all" || a.status === status) &&
           [nameOf(a), a.phone_number, a.details.city]
             .join(" ")
             .toLowerCase()

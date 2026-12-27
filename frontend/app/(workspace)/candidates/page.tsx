@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { DataTable, Features, SortHeader } from "@/components/data-table";
 import { Status } from "@/components/status";
 import { Page, useApplications } from "@/components/workspace";
-import { Candidate, candidatesOf, display, nameOf, statusLabels, statusOf } from "@/lib/api";
+import { Candidate, candidatesOf, display, nameOf, statusLabels } from "@/lib/api";
 
 const column = createColumnHelper<Features, Candidate>();
 const columns = column.columns([
@@ -40,7 +40,7 @@ const columns = column.columns([
     sortFn: "basic",
     header: ({ column }) => <SortHeader column={column}>Calls</SortHeader>,
   }),
-  column.accessor((c) => statusLabels[statusOf(c.latest)] || "", {
+  column.accessor((c) => statusLabels[c.latest.status] || "", {
     id: "status",
     sortFn: "text",
     header: ({ column }) => <SortHeader column={column}>Latest status</SortHeader>,

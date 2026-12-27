@@ -4,9 +4,11 @@ import hashlib
 import os
 import re
 import secrets
+import threading
 import time
 import unicodedata
 from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 from typing import Literal
@@ -21,8 +23,21 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat
 
+from . import notify
+
 load_dotenv()
-app = FastAPI(title="Sazón · Screening")
+
+
+@asynccontextmanager
+async def lifespan(_):
+    stop = threading.Event()
+    if notify.ready():
+        threading.Thread(target=notify.work, args=(stop,), daemon=True).start()
+    yield
+    stop.set()
+
+
+app = FastAPI(title="Sazón · Screening", openapi_url=None, lifespan=lifespan)
 sign = URLSafeTimedSerializer(os.environ["SESSION_SECRET"])
 admin = os.environ["ADMIN_USERNAME"]
 audio = Path(os.getenv("RECORDINGS", "recordings"))
@@ -120,6 +135,29 @@ def logout(res: Response):
 @app.get("/auth/me")
 def me(who=Depends(user)):
     return {"username": admin}
+
+
+class Notifications(BaseModel):
+    email: str | None = Field(
+        default=None, max_length=254, pattern=r"^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$"
+    )
+
+
+@app.get("/notifications")
+def notifications(conn=Depends(db), who=Depends(user)):
+    row = conn.execute("select email from notification_settings").fetchone()
+    return {"email": row and row["email"], "ready": notify.ready()}
+
+
+@app.put("/notifications")
+def notifications_to(data: Notifications, conn=Depends(db), who=Depends(user)):
+    """Set the address, or turn notifications off with no address."""
+    conn.execute("delete from notification_settings")
+    if data.email:
+        conn.execute(
+            "insert into notification_settings(email) values(%s)", (data.email,)
+        )
+    return notifications(conn, who)
 
 
 class New(BaseModel):
@@ -249,6 +287,43 @@ def get(id: UUID, conn=Depends(db), who=Depends(user)):
     return {**a, "postal_check": postal_check(conn, a["details"])}
 
 
+class Vector(BaseModel):
+    embedding: list[float] = Field(min_length=1536, max_length=1536)
+
+
+class Embedding(Vector):
+    content: str
+    model: str
+
+
+class Search(Vector):
+    query: str = Field(max_length=200)
+
+
+@app.put("/applications/{id}/embedding", dependencies=[Depends(service)])
+def embedding(id: UUID, data: Embedding, conn=Depends(db)):
+    one(conn, "select id from applications where id=%s", (id,))
+    return one(
+        conn,
+        """insert into application_embeddings(application_id,content,model,embedding)
+      values(%s,%s,%s,%s::vector) on conflict (application_id) do update set
+      content=excluded.content,model=excluded.model,embedding=excluded.embedding,
+      updated_at=now() returning application_id""",
+        (id, data.content, data.model, str(data.embedding)),
+    )
+
+
+@app.post("/search", dependencies=[Depends(service)])
+def search(data: Search, conn=Depends(db)):
+    """The closest applications. The exact words, such as a name, come first."""
+    return conn.execute(
+        """select application_id as id, 1-(embedding <=> %s::vector) as similarity,
+      strpos(lower(content),lower(%s))>0 as exact
+      from application_embeddings order by exact desc, similarity desc limit 20""",
+        (str(data.embedding), data.query.strip()),
+    ).fetchall()
+
+
 class Details(BaseModel):
     model_config = ConfigDict(
         extra="forbid", str_strip_whitespace=True, str_min_length=1, str_max_length=120
@@ -325,7 +400,7 @@ def patch(
     updated = get(id, conn, who)["details"]
     if updated != old:
         conn.execute(
-            "update applications set decision=null,status='in_progress' where id=%s",
+            "update applications set stage='call',status='on_call' where id=%s",
             (id,),
         )
         conn.execute(
@@ -368,7 +443,7 @@ def withdraw(id: UUID, conn=Depends(db), who=Depends(user)):
     actor(conn, who)
     return one(
         conn,
-        "update applications set status='withdrawn',decision=null where id=%s returning *",
+        "update applications set stage='decision',status='withdrawn' where id=%s returning *",
         (id,),
     )
 
@@ -395,7 +470,7 @@ def begin(id: UUID, model: str, conn=Depends(db)):
     ).fetchone():
         raise HTTPException(409, "Interview already running")
     conn.execute(
-        "update applications set status='in_progress',decision=null where id=%s", (id,)
+        "update applications set stage='call',status='on_call' where id=%s", (id,)
     )
     return one(
         conn,
@@ -439,9 +514,7 @@ class Result(BaseModel):
 def fixed_rules(conn, d):
     """The checks that need no model, kept with the call for the recruiter."""
     rules = [
-        {"field": k, "ok": False, "note": "Missing"}
-        for k, v in d.items()
-        if v is None
+        {"field": k, "ok": False, "note": "Missing"} for k, v in d.items() if v is None
     ]
     if d["has_license"] is not None:
         note = "Current" if d["has_license"] else "No licence, unqualified"
@@ -480,28 +553,30 @@ def complete(cid: UUID, result: Result, conn=Depends(db)):
     missing = {k for k, v in d.items() if v is None}
     # Calling again would not help someone who does not know their postal code.
     if missing - {"postal_code"}:
-        status, decision = "pending_retry", "incomplete"
+        stage, status = "reach_out", "scheduled"
     elif not result.verified or result.disagreements or not result.confirmed:
-        status, decision = "human_review", "conflict"
+        stage, status = "review", "needs_review"
     elif not d["has_license"]:
-        status, decision = "completed", "unqualified"
+        stage, status = "decision", "unqualified"
     elif not in_service_area(d["city"]) or postal_check(conn, d) != "match":
         # An unrecognised name may be a misspelling or a nearby town. A person also
         # checks a postal code that is missing or belongs to another city.
-        status, decision = "human_review", "conflict"
+        stage, status = "review", "needs_review"
     else:
-        status, decision = "completed", "qualified"
+        stage, status = "decision", "qualified"
+    name = " ".join(x for x in (d["first_name"], d["last_name"]) if x)
+    notify.queue(conn, aid, name, status, result.summary)
     return one(
         conn,
-        "update applications set status=%s,decision=%s where id=%s returning status,decision",
-        (status, decision, aid),
+        "update applications set stage=%s,status=%s where id=%s returning stage,status",
+        (stage, status, aid),
     )
 
 
 @app.post("/applications/{id}/review")
 def review(
     id: UUID,
-    decision: Literal["qualified", "unqualified", "incomplete"],
+    status: Literal["qualified", "unqualified", "scheduled"],
     conn=Depends(db),
     who=Depends(user),
 ):
@@ -510,8 +585,8 @@ def review(
     actor(conn, who)
     return one(
         conn,
-        "update applications set decision=%s,status=%s where id=%s and status='human_review' returning *",
-        (decision, "pending_retry" if decision == "incomplete" else "completed", id),
+        "update applications set stage=%s,status=%s where id=%s and stage='review' returning *",
+        ("reach_out" if status == "scheduled" else "decision", status, id),
     )
 
 

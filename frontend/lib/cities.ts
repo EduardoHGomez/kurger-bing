@@ -34,7 +34,7 @@ const colors: Record<string, string> = {
 };
 export const cityColor = (name: string) => colors[plain(name)] || "#90a596";
 
-// Ana Sofía may save a country without its accent, and it is still one country.
+// Ana Sof may save a country without its accent, and it is still one country.
 const countries: Record<string, string> = { mexico: "México", espana: "España", spain: "España" };
 
 export type City = {

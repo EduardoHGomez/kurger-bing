@@ -29,9 +29,19 @@ import { Transcript } from "@/components/transcript";
 import { LiveDot, Page, useApplications } from "@/components/workspace";
 import { api, Application, candidatesOf, clock, finished, nameOf, Turn } from "@/lib/api";
 import { useCall } from "@/lib/use-call";
+import { useLive } from "@/lib/use-live";
+
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return clock(Math.max(now - since, 0));
+}
 
 function Call() {
-  const { apps, live, reload } = useApplications();
+  const { apps, calls, live, reload } = useApplications();
   const router = useRouter();
   const params = useSearchParams();
   const [person, setPerson] = useState(params.get("candidate") || "new");
@@ -46,7 +56,7 @@ function Call() {
   const created = useRef<{ key: string; id: string } | null>(null);
   const [aid, setAid] = useState("");
 
-  const call = useCall(async () => {
+  const call = useCall(calls, async () => {
     await reload();
     router.push("/applications/" + created.current!.id);
   });
@@ -62,29 +72,24 @@ function Call() {
       .catch((e) => setVoiceError(e.message));
   }, []);
   const running = call.status === "live" || call.status === "closing";
+  const asked = useRef(0);
+  const load = async () => {
+    const mine = ++asked.current;
+    const [c, a] = await Promise.all([
+      api("/api/conversations/" + call.cid),
+      api("/api/applications/" + aid),
+    ]).catch(() => []);
+    // Two answers can come back out of order. Only the last one counts.
+    if (!c || mine !== asked.current) return;
+    setTurns(c.transcript);
+    setCurrent(a);
+  };
+  useLive((m) => {
+    if (m.type === "saved" && m.conversation_id === call.cid && running) void load();
+  });
   useEffect(() => {
     if (!call.cid || !running) return;
-    let stop = false;
-    const poll = async () => {
-      try {
-        const [c, a] = await Promise.all([
-          api("/api/conversations/" + call.cid),
-          api("/api/applications/" + aid),
-        ]);
-        if (!stop) {
-          setTurns(c.transcript);
-          setCurrent(a);
-        }
-      } catch {
-        // The next poll tries again.
-      }
-    };
-    void poll();
-    const id = setInterval(poll, 800);
-    return () => {
-      stop = true;
-      clearInterval(id);
-    };
+    void load();
   }, [call.cid, running, aid]);
   useEffect(() => {
     if (call.status !== "live") return;
@@ -164,7 +169,7 @@ function Call() {
       <Card>
         <CardHeader>
           <CardTitle>Start a call</CardTitle>
-          <CardDescription>Talk to Ana Sofía from this browser.</CardDescription>
+          <CardDescription>Talk to Ana Sof from this browser.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-5">
           <div className="grid gap-2">
@@ -228,8 +233,8 @@ function Call() {
           <CardTitle>Incoming calls</CardTitle>
           <CardDescription>
             {live.length
-              ? "Ana Sofía is on the phone now."
-              : "Waiting for calls. They appear here when Ana Sofía picks up."}
+              ? "Ana Sof is on the phone now."
+              : "Waiting for calls. They appear here when Ana Sof picks up."}
           </CardDescription>
         </CardHeader>
         {live.length > 0 && (
@@ -245,7 +250,7 @@ function Call() {
                     <ItemContent>
                       <ItemTitle>{a ? nameOf(a) : "New applicant"}</ItemTitle>
                       <ItemDescription>
-                        {a?.phone_number || "Hidden number"}, {clock(c.seconds * 1000)}
+                        {a?.phone_number || "Hidden number"}, <Elapsed since={c.began} />
                       </ItemDescription>
                     </ItemContent>
                     <ItemActions>

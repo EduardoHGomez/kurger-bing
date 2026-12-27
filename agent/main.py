@@ -9,24 +9,25 @@ from uuid import UUID
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from openai import InvalidWebhookSignatureError
 from pydantic import BaseModel, Field
+from starlette.requests import HTTPConnection
 
-from . import phone
+from . import live, phone, search
 from .client import api
 from .judge import evaluate
 from .middleware import before_agent
 from .voice import Interview, drain_max, live_model, negotiate
 
 load_dotenv()
-app = FastAPI(title="Sazón · Voice")
+app = FastAPI(title="Sazón · Voice", openapi_url=None)
 running = {}
 phone_calls = {}
 log = logging.getLogger("uvicorn.error")
 
 
-async def authorize(req: Request):
+async def authorize(req: HTTPConnection):
     async with httpx.AsyncClient(base_url=os.environ["BACKEND_URL"]) as c:
         r = await c.get("/auth/me", cookies={"sazon": req.cookies.get("sazon", "")})
         if r.status_code != 200:
@@ -64,6 +65,12 @@ async def finish(aid, cid):
     except Exception as exc:
         log.warning("Evaluation unavailable: %s", type(exc).__name__)
     await api("POST", f"/conversations/{cid}/complete", json=result)
+    live.publish("saved", conversation_id=cid, application_id=aid)
+    # The result is already saved, so a failure here only affects search.
+    try:
+        await search.index(aid)
+    except Exception as exc:
+        log.warning("Not added to search: %s", type(exc).__name__)
 
 
 async def monitor(interview, ws, stop):
@@ -72,6 +79,7 @@ async def monitor(interview, ws, stop):
     except Exception as exc:
         log.error("Voice connection interrupted: %s", type(exc).__name__)
     finally:
+        live.publish(**live_calls())
         try:
             await interview.save_recording()
         except Exception as exc:
@@ -90,7 +98,7 @@ async def answer(call_id, number):
             return await phone.control(call_id, "reject", status_code=486)
         try:
             aid = (await api("POST", "/calls", json={"phone_number": number}))["id"]
-            ctx = await before_agent(aid) + phone.notice
+            ctx = await before_agent(aid, phone.notice)
             cid = (
                 await api(
                     "POST",
@@ -115,6 +123,7 @@ async def answer(call_id, number):
         stop = asyncio.Event()
         interview = Interview(aid, cid, False, phone=True)
         running[cid] = (stop, interview, asyncio.current_task())
+        live.publish(**live_calls())
         assessment = asyncio.create_task(monitor(interview, ws, stop))
         await interview.drained.wait()
         with suppress(httpx.HTTPError):
@@ -181,30 +190,45 @@ async def start(offer: Offer):
         interview,
         asyncio.create_task(monitor(interview, ws, stop)),
     )
+    live.publish(**live_calls())
     return {"conversation_id": cid, "sdp": sdp}
 
 
-@app.get("/calls", dependencies=[Depends(authorize)])
+class Query(BaseModel):
+    query: str = Field(min_length=2, max_length=200)
+
+
+@app.post("/search", dependencies=[Depends(authorize)])
+async def find(data: Query):
+    try:
+        return await search.search(data.query)
+    except Exception as exc:
+        log.warning("Search unavailable: %s", type(exc).__name__)
+        raise HTTPException(502, "Search is unavailable. Please try again.") from exc
+
+
 def live_calls():
-    """Phone calls happening now, newest first."""
-    return [
-        {
-            "conversation_id": cid,
-            "application_id": interview.aid,
-            "seconds": interview.offset() // 1000,
-        }
-        for cid, (_, interview, _) in reversed(running.items())
-        if interview.phone and not interview.drained.is_set()
-    ]
+    """Every call happening now, newest first."""
+    return {
+        "type": "calls",
+        "calls": [
+            {
+                "conversation_id": cid,
+                "application_id": interview.aid,
+                "phone": interview.phone,
+                "seconds": interview.offset() // 1000,
+                "speaking": interview.speaking,
+            }
+            for cid, (_, interview, _) in reversed(running.items())
+            if not interview.drained.is_set()
+        ],
+    }
 
 
-@app.get("/sessions/{cid}", dependencies=[Depends(authorize)])
-def current(cid: UUID):
-    """What is being said right now, for calls the browser is not part of."""
-    entry = running.get(str(cid))
-    if not entry or entry[1].drained.is_set():
-        return {"on_call": False, "speaking": ""}
-    return {"on_call": True, "speaking": entry[1].speaking}
+@app.websocket("/live")
+async def updates(ws: WebSocket, _=Depends(authorize)):
+    """Pushes live words, calls that start or end, and what was just saved."""
+    await live.serve(ws, live_calls)
 
 
 @app.delete("/sessions/{cid}", dependencies=[Depends(authorize)])

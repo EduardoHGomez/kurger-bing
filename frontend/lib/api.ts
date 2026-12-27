@@ -9,8 +9,8 @@ export type Application = {
   called_at: string[];
   details: Details;
   phone_number: string | null;
+  stage: "reach_out" | "call" | "review" | "decision";
   status: string;
-  decision: string | null;
   created_at: string;
 };
 export type Turn = {
@@ -47,7 +47,11 @@ export type Check = {
 export type LiveCall = {
   conversation_id: string;
   application_id: string;
+  phone: boolean;
   seconds: number;
+  speaking: string;
+  // When it began, by this computer's clock.
+  began: number;
 };
 export type Change = {
   id: string;
@@ -70,6 +74,7 @@ export const labels: Record<string, string> = {
   preferred_schedule: "Preferred shift",
   delivery_experience: "Experience",
   start_date: "Start date",
+  stage: "Stage",
   status: "Status",
   decision: "Decision",
 };
@@ -113,17 +118,11 @@ export function candidatesOf(apps: Application[]): Candidate[] {
   return [...people.values()];
 }
 export const finished = (a: Application) =>
-  a.status === "completed" || a.status === "withdrawn";
-export const statusOf = (a: Application) =>
-  a.status === "human_review"
-    ? "needs_review"
-    : a.status === "pending_retry"
-      ? "incomplete"
-      : a.decision || a.status;
+  a.stage === "decision";
 export const statusLabels: Record<string, string> = {
-  submitted: "Pending to call",
-  in_progress: "On a call",
-  incomplete: "Call scheduled",
+  pending: "Pending to call",
+  on_call: "On a call",
+  scheduled: "Call scheduled",
   needs_review: "In review",
   qualified: "Qualified",
   unqualified: "Unqualified",

@@ -10,6 +10,12 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:?missing secret}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?missing secret}
       SERVICE_AREAS: ${SERVICE_AREAS}
+      APP_URL: ${APP_URL:-http://127.0.0.1:3000}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     volumes: ["audio:/app/recordings"]
     networks: [default, database]
   agent:
@@ -29,7 +35,6 @@ services:
       VOICE_REASONING: ${VOICE_REASONING:-low}
       VOICE_LANGUAGE: ${VOICE_LANGUAGE-es}
       DELEGATED_MODEL: ${DELEGATED_MODEL:-gpt-6-luna}
-      JUDGE_MODEL: ${JUDGE_MODEL:-gpt-6-luna}
       SUMMARY_MODEL: ${SUMMARY_MODEL:-gpt-6.2-sol}
       LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}

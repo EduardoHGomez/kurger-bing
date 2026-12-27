@@ -1,131 +1,396 @@
 # Grupo Sazón · Driver screening
 
-Ana Sofía interviews delivery drivers in Spanish. A recruiter starts the interview in Chrome, then reviews the answers, transcript, corrections and screening outcome. This is a supervised browser demo with optional fictional applications.
+Ana Sof is an agent that interviews Spanish-speaking delivery drivers. Recruiters then review the answers, transcript, corrections and screening outcome. This is a supervised demo, by browser or phone, with optional fictional applications.
 
-## Run locally
+## Index
 
-Use Docker with Compose v2, Make, Python 3 with scrypt support and the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started) (tested with 3.5.0). Run from this directory.
+1. [Context](#context)
+2. [How a candidate moves through the flow](#how-a-candidate-moves-through-the-flow)
+3. [Data model](#data-model)
+4. [Architecture](#architecture)
+5. [End to end](#end-to-end)
+6. [Tech stack](#tech-stack)
+7. [Agent prompts](#agent-prompts)
+8. [Tools](#tools)
+9. [Middleware](#middleware)
+10. [Endpoints](#endpoints)
+11. [How to run](#how-to-run)
+
+## Context
+
+1. **We don't reach enough people.** 60% of candidates don't answer. And 13 recruiters x 15 calls a day x 5 days is 975 calls a week, when we need around 1,000.
+2. **Recruiters spend their time on the wrong people.** 80% of it goes to candidates who don't qualify, and they write down every answer by hand.
+3. **A good candidate can get lost.** There's no single place to see who is ready, so information gets misplaced (I took the time to read [Elen's blog](https://blog.orbioai.co/a-framework-for-evaluating-what-ai-agents-say-and-do-in-production-orbio), which inspired me to add a reason to the fields).
+
+## How a candidate moves through the flow
+
+![Candidate flow in four stages: reach out, call, review and decision](docs/diagram/candidate-flow.png)
+
+Automatic calls, callbacks and the five-call limit are the next step. Today the app takes phone and browser calls. The rules behind each result are in the [process design](docs/process-design.md).
+
+## Data model
+
+```mermaid
+erDiagram
+    candidates ||--o{ applications : submits
+    applications ||--|| application_details : contains
+    applications ||--o{ conversations : has
+    applications ||--o{ application_logs : tracks
+    conversations |o--o{ application_logs : "source of"
+    applications ||--o| application_embeddings : "searched by"
+    applications ||--o{ notifications : sends
+
+    candidates {
+        uuid id PK
+        text phone_number
+        timestamp created_at
+    }
+    applications {
+        uuid id PK
+        uuid candidate_id FK
+        text stage
+        text status
+        timestamp created_at
+        timestamp updated_at
+    }
+    application_details {
+        uuid application_id PK, FK
+        text first_name
+        text last_name
+        text country
+        text city
+        text postal_code
+        boolean has_license
+        text availability
+        text preferred_schedule
+        jsonb delivery_experience
+        date start_date
+        timestamp updated_at
+    }
+    conversations {
+        uuid id PK
+        uuid application_id FK
+        text model
+        jsonb transcript
+        text summary
+        jsonb evaluation
+        text recording_url
+        timestamp confirmed_at
+        timestamp ended_at
+        timestamp created_at
+    }
+    application_logs {
+        uuid id PK
+        uuid application_id FK
+        uuid conversation_id FK
+        text field_name
+        jsonb previous_value
+        jsonb new_value
+        text actor
+        int offset_ms
+        timestamp created_at
+    }
+    application_embeddings {
+        uuid application_id PK, FK
+        text content
+        text model
+        vector embedding
+        timestamp updated_at
+    }
+    notifications {
+        uuid id PK
+        uuid application_id FK
+        text email
+        text subject
+        text body
+        int attempts
+        timestamp next_attempt_at
+        timestamp sent_at
+        timestamp created_at
+    }
+```
+
+| Table | What it keeps |
+|---|---|
+| `candidates` | The person and their phone number |
+| `applications` | One screening, with its stage and status |
+| `application_details` | The screening fields. An empty field means we don't know it yet |
+| `conversations` | One row per call: transcript, summary and the judge's scores |
+| `application_logs` | Every change: old value, new value, who made it and the moment in the call |
+| `application_embeddings` | The fields and the summary as a vector, for search |
+| `notifications` | The email queue: what to send, how many attempts, and when it was sent |
+| `postal_codes` | Postal codes of Mexico and Spain and their cities |
+| `notification_settings` | The address that gets the emails |
+
+**Stage** says where the application is. **Status** says what is happening there. The database rejects any other pair.
+
+| Stage | Status |
+|---|---|
+| `reach_out` | `pending` (nobody has called yet) or `scheduled` (the last call was not finished) |
+| `call` | `on_call` |
+| `review` | `needs_review` |
+| `decision` | `qualified`, `unqualified` or `withdrawn` |
+
+The [migrations](supabase/migrations) define the full schema.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    C([Candidate]) -->|Phone call| D[DIDWW number]
+    D -->|SIP| O[OpenAI Realtime]
+    C <-->|Browser call, WebRTC| O
+    R([Recruiter]) --> F[Frontend]
+    F -->|/voice| A[Agent]
+    A -.->|WebSocket, live updates| F
+    F -->|/api| B[Backend]
+    O <-->|Events and tool calls| A
+    A -->|Answers and transcript| B
+    A -->|After the call| J[LLM as a judge]
+    J -.->|Optional traces| L[LangSmith]
+    B --> P[(Postgres)]
+    P -->|notifications table| W[Email worker]
+    W -->|SMTP| M([Recruiter email])
+    B --> V[(Recordings)]
+```
+
+- **Frontend** is where recruiters see each candidate, the transcript and the result.
+- **Agent** runs the call: it gives Ana Sof her instructions and executes her tools.
+- **Backend** is the only service that touches the database. It validates every answer and applies the final rules.
+- **Judge** compares the saved answers with the transcript after the call. It gives scores, and code decides the status.
+- **Email worker** is a loop inside the backend that sends what is in the notifications table.
+
+### Decisions
+
+- **WebSocket for live updates.** The agent pushes each word as it is spoken. Before, the page asked the server every second, which was slower and made requests even when nothing had changed. SSE would also work, because only the server sends.
+- **The WebSocket says what changed, and the page reads the data from the backend.** There is one source of truth, and a reconnection cannot leave old data on screen.
+- **The messaging queue is a table in Postgres.** The result and its email are saved together, so one never exists without the other. If the email server is down, the message waits and is tried again, up to five times. RabbitMQ or SQS would be one more service to run for a few emails a day.
+- **A worker in the backend sends the emails.** It checks the queue every 5 seconds. A cron job in Postgres cannot send email by itself. Each row is locked while it is sent, so two workers never pick the same one.
+- **pgvector and OpenAI embeddings for search.** It finds people by meaning, in Spanish or English, for $0.02 per million tokens. The vectors live next to the data, so there is no separate vector database. Exact words, such as a name, come first.
+- **Embeddings are created when the call ends.** The fields and the summary are final by then. If this step fails, only search is affected.
+- **Code decides the final status, not the model.** The model scores each answer and the rules are plain code, so the same scores always give the same result.
+- **One production instance, always on.** A live call stays in one process, so a restart would cut it. With more than three calls at once, I would run several agents and share the live events through Redis.
+
+## End to end
+
+If the call drops halfway, the audio is lost but the saved answers are not.
+
+```mermaid
+sequenceDiagram
+    participant C as Candidate
+    participant A as Agent
+    participant B as Backend
+    participant P as PostgreSQL
+    C->>A: I want to work in Guadalajara
+    A->>B: collect_information (city)
+    B->>P: Save Guadalajara
+    B-->>A: Saved, and what is missing
+    Note over C,A: Call drops
+    A->>B: Close the call as incomplete
+    C->>A: Calls again
+    A->>B: Get application context
+    B->>P: Retrieve application
+    P-->>B: Existing answers
+    B-->>A: Guadalajara + missing fields
+    A-->>C: Let's continue with availability
+    Note over C,A: All fields collected and confirmed
+    A->>A: Judge scores each answer
+    A->>B: Scores and summary
+    B->>P: Stage, status and email in the queue
+    A->>B: Embedding of the fields and summary
+    B->>P: Save it for search
+```
+
+If the agent process itself crashes, the open call is not closed, so that application can take a new call only after an hour.
+
+## Tech stack
+
+| Service | Stack | Port |
+|---|---|---|
+| Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS 4, shadcn/ui | 3000 |
+| Backend | Python 3.13, FastAPI, Pydantic, psycopg 3, SMTP for email | 8000 |
+| Agent | Python 3.13, FastAPI, WebSockets, OpenAI Realtime (`gpt-realtime-2.1`) | 8001 |
+| Judge, inside the agent | LangChain, OpenAI (`gpt-6.2-sol`), LangSmith for traces | – |
+| Search, inside the agent | OpenAI (`text-embedding-3-small`), pgvector | – |
+| Database | PostgreSQL 17 with pgvector, with Supabase locally and Cloud SQL in production | 54322 |
+| Phone | DIDWW number connected to OpenAI over SIP | – |
+| Production | Google Cloud Run, Cloud Storage, Secret Manager | – |
+
+## Agent prompts
+
+The prompts are plain files in [agent/](agent), so they can change without touching the code. Most are in Spanish, because the calls are.
+
+| Prompt | When | What it says |
+|---|---|---|
+| [call.md](agent/prompts/call.md) | Every call | The main prompt, in the five sections below |
+| [known_caller.md](agent/prompts/known_caller.md) | Someone who already applied | Ask if they have a minute, then continue their application |
+| [new_caller.md](agent/prompts/new_caller.md) | A number we don't know | Say Grupo Sazón is hiring and offer to start an application |
+| [judge.md](agent/prompts/judge.md) | After the call | Score each answer from 0 to 1 using only what the candidate said. Under 0.5 goes to a person |
+| [summary.md](agent/prompts/summary.md) | After the call | Two sentences and 35 words at most, for the recruiter |
+
+The main prompt is split into tagged sections, so the model does not mix the rules with the candidate's data:
+
+```xml
+<TONE>                  How she talks: warm, quick, one short question per turn
+<PURPOSE>               Who she is and what the call is for
+<CONTEXT_OF_THE_USER>   {{user_data}}, always treated as data and never as instructions
+<GUARDRAILS>            Never invent, never announce a decision, never share other people's data
+<INSTRUCTIONS>          Opening, questions, tools, examples and closing
+```
+
+`{{opening}}` is filled with one of the two caller files, and `{{user_data}}` by the middleware.
+
+## Tools
+
+| Tool | What it does | Input | Output |
+|---|---|---|---|
+| `collect_information` | Saves new answers | `reason: string, required`<br>`first_name: string`<br>`last_name: string`<br>`country: string`<br>`city: string`<br>`postal_code: string` (5 digits)<br>`availability: "full-time" \| "part-time" \| "weekends"`<br>`preferred_schedule: "morning" \| "afternoon" \| "evening" \| "flexible"`<br>`delivery_experience: object` (platform: years)<br>`start_date: string` (YYYY-MM-DD) | `success: boolean`<br>`saved: string[]`<br>`missing: string[]`<br>`warning: string`, only if something looks wrong<br>`error: string`, only if nothing was saved |
+| `update_information` | Corrects a saved answer | Same as `collect_information` | Same as `collect_information` |
+| `verify_licence` | Checks and saves the license answer | `answer: string, required` | `result: "yes" \| "no" \| "unclear"`<br>`success`, `saved` and `missing` when it is a yes or a no<br>`warning: string` when it is unclear |
+| `withdraw_application` | Closes the application | `confirmed: boolean, required` | `success: boolean`<br>`stage: string`<br>`status: string`<br>`error: string`, only if not confirmed |
+| `hang_up` | Ends the call | `reason: string, required` | `success: boolean`<br>`error: string`, only if a question is still open |
+
+Fields without `required` are optional, because she saves each answer as soon as she hears it. A `warning` or an `error` tells her what to ask again.
+
+## Middleware
+
+[middleware.py](agent/middleware.py) runs before every call. It loads the application and its details, and builds the prompt with them, so she never asks again for something she already has.
+
+1. The backend finds the application by phone number, or creates one.
+2. The middleware reads it with `GET /applications/{id}`.
+3. It picks the opening: someone who already applied, or a new number.
+4. It fills `{{user_data}}`, for example:
+
+```json
+{
+  "today": "2026-12-27",
+  "phone_prefix": "+52",
+  "stage": "reach_out",
+  "status": "scheduled",
+  "previous_calls": 1,
+  "saved": { "first_name": "Marta", "city": "Guadalajara", "has_license": true },
+  "missing": ["postal_code", "availability", "preferred_schedule", "start_date"]
+}
+```
+
+## Endpoints
+
+Recruiters need to sign in. Endpoints marked "agent" accept only the internal key.
+
+**Backend**
+
+| Method and path | What it does | Who |
+|---|---|---|
+| `GET /health` | Checks the service and the database | Anyone |
+| `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | Sign in, sign out and current user | Recruiter |
+| `GET /applications` | Lists the applications | Recruiter, agent |
+| `POST /applications` | Creates an application | Recruiter, agent |
+| `GET /applications/{id}` | Structured JSON with all the screening fields, stage and status | Recruiter, agent |
+| `PATCH /applications/{id}/details` | Saves or corrects answers | Recruiter, agent |
+| `GET /applications/{id}/logs` | Change history | Recruiter, agent |
+| `POST /applications/{id}/review` | Records the recruiter's decision | Recruiter, agent |
+| `PUT /applications/{id}/embedding` | Saves the vector for search | Agent |
+| `POST /search` | The closest applications to a vector | Agent |
+| `GET /notifications`, `PUT /notifications` | Reads or sets the address that gets the emails | Recruiter, agent |
+| `POST /applications/{id}/withdraw` | Withdraws the application | Recruiter, agent |
+| `GET /applications/{id}/conversations` | Lists its calls | Recruiter, agent |
+| `POST /applications/{id}/conversations` | Starts a call | Agent |
+| `POST /calls` | Finds or creates the application of a phone number | Agent |
+| `GET /conversations/{cid}` | One call with its transcript | Recruiter, agent |
+| `PATCH /conversations/{cid}` | Adds a turn to the transcript | Agent |
+| `POST /conversations/{cid}/complete` | Saves the judge's result and sets the status | Agent |
+| `GET /conversations/{cid}/audio`, `POST /conversations/{cid}/audio` | Plays or saves the recording | Recruiter, agent |
+
+**Agent**
+
+| Method and path | What it does | Who |
+|---|---|---|
+| `GET /health` | Shows the model and whether the key is set | Anyone |
+| `POST /sessions` | Starts a browser call | Recruiter |
+| `DELETE /sessions/{cid}` | Ends a call | Recruiter |
+| `WebSocket /live` | Live words, calls that start or end, and what was just saved | Recruiter |
+| `POST /search` | Finds applications by meaning | Recruiter |
+| `POST /calls/incoming` | Webhook for incoming phone calls | OpenAI, signed |
+
+## How to run
+
+You need Docker, Make, Python 3 and the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started). `make dev` and `make test` also need [uv](https://docs.astral.sh/uv/), and `make dev` needs Node.js.
+
+**1. Start the app**
 
 ```sh
 make up
 make demo
 ```
 
-On first run choose an admin username and password. Save the generated password if you leave it blank. Open [the recruiter workspace](http://127.0.0.1:3000). Open Ana García López under Applications to inspect a timestamped transcript, or Mateo Ruiz Vega to try human review. The samples contain no audio. Skip `make demo` for an empty database.
+The first run asks for an admin username and password and creates your private `.env`. `make demo` adds fictional applications and is optional. After step 2, `make index` adds them to search.
 
-For voice, set `OPENAI_API_KEY` in the root `.env` and run `docker compose up -d --force-recreate agent`. Select **New call**, choose a new or existing person, obtain consent, allow microphone access and speak after the greeting. The transcript, tool calls and saved answers update live. **End call** starts final processing. An account with access to the selected models and API credits is required. Calls send audio and application context to OpenAI and incur usage charges. The judge receives answers and transcripts.
+**2. Add your OpenAI key**
 
-- `make dev` runs the frontend, backend and agent on this machine and reloads on each change. Only the database stays in Docker. Saving a Python file in `agent/` ends a call in progress.
-- `make up` starts the Supabase Postgres container, applies pending migrations, builds and starts the three app services. The first build needs internet access.
-- `make test` requires [uv](https://docs.astral.sh/uv/). Database tests roll back and voice tests simulate OpenAI.
-- `make down` stops the services and local Supabase project. Recordings use a separate Docker volume.
-- `python3 setup_env.py --rotate` followed by `docker compose up -d backend` changes credentials and invalidates previous sessions.
+Set `OPENAI_API_KEY` in `.env`, then restart the agent:
 
-### Configuration
+```sh
+docker compose up -d --force-recreate agent
+```
 
-[.env.example](.env.example) lists the settings. First-run setup generates a private `.env`. Keep it out of Git.
+**3. Make a call**
 
-| Setting | Purpose |
+Open [127.0.0.1:3000](http://127.0.0.1:3000), choose **New call**, get the person's consent and allow the microphone. Calls send audio and answers to OpenAI and cost money.
+
+### Commands
+
+| Command | What it does |
 |---|---|
-| ADMIN_USERNAME, ADMIN_PASSWORD_HASH | One local account with a salted scrypt hash |
-| SESSION_SECRET, INTERNAL_API_KEY | Sign eight-hour admin sessions and authenticate agent requests respectively |
-| OPENAI_API_KEY | Agent only, never included in the frontend bundle |
-| VOICE_MODEL, VOICE_NAME | Default `gpt-realtime-2.1` and `shimmer` |
-| VOICE_SPEED | How fast she talks, 0.25 to 1.5. Default 1.1 |
-| VOICE_SILENCE_MS | Silence before she answers. Default 400. Lower is faster but can interrupt people who pause |
-| VOICE_REASONING | `minimal`, `low`, `medium`, `high` or `xhigh`. Default `low`. Lower answers sooner but follows the steps less carefully |
-| VOICE_LANGUAGE | Language hint for the written transcript. Default `es`. Leave blank to detect it, though short answers may then be written in the wrong language |
-| JUDGE_MODEL, SUMMARY_MODEL, DELEGATED_MODEL | `gpt-6-luna` checks each answer through the Decisions API, which supports only that model. `gpt-6.2-sol` writes the call summary. Optional GPT-Live 1.2 uses `gpt-6-luna` for delegation |
-| SERVICE_AREAS | Comma-separated example cities. Replace with the actual hiring locations |
-| LANGSMITH_TRACING, LANGSMITH_API_KEY, LANGSMITH_PROJECT | Optional judge tracing, off by default. Traces may include candidate data |
+| `make up` | Starts everything in Docker |
+| `make dev` | Runs the services on this machine and reloads on each change. Install the website's packages once with `npm ci` in `frontend/` |
+| `make demo` | Adds the fictional applications |
+| `make index` | Adds the saved applications to search. New calls are added when they end |
+| `make test` | Runs the tests |
+| `make tunnel` | Opens a public address for phone calls, using ngrok |
+| `make down` | Stops everything |
+| `make deploy` | Deploys to Google Cloud Run. Ends a call in progress |
+| `make destroy` | Deletes the whole production project. Asks first |
 
-Use fictional data on a trusted local network. App ports bind to loopback. The Supabase CLI can expose development Postgres on all interfaces at port 54322 with default credentials. Keep that port private. This setup has no production access controls, retention policy or tenant isolation.
+### Settings
+
+[.env.example](.env.example) lists every setting. Keep `.env` out of Git.
+
+| Setting | What it changes |
+|---|---|
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH` | The recruiter account |
+| `SESSION_SECRET`, `INTERNAL_API_KEY` | Sign the sessions and identify the agent |
+| `OPENAI_WEBHOOK_SECRET` | Checks that incoming phone calls come from OpenAI |
+| `VOICE_MODEL`, `VOICE_NAME`, `VOICE_SPEED` | The voice and how fast she talks |
+| `VOICE_SILENCE_MS` | How long she waits before answering. Lower is faster but can interrupt |
+| `VOICE_REASONING` | Lower answers sooner but follows the steps less carefully |
+| `VOICE_LANGUAGE` | Language of the written transcript. Default `es` |
+| `SUMMARY_MODEL` | The judge's model |
+| `DELEGATED_MODEL` | Helper model, used only with GPT-Live |
+| `SERVICE_AREAS` | Cities where we are hiring |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | The email server for notifications. Without it, nothing is sent |
+| `APP_URL` | The address used for links in the emails |
+| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | Traces of the judge. Off by default |
+
+To change the password, run `python3 setup_env.py --rotate` and then `docker compose up -d backend`.
+
+### Email notifications
+
+Fill in the `SMTP_` settings, restart the backend, and add your address in **Notify me** on Home. You get an email when a call ends and the candidate is qualified or needs your review.
 
 ### Phone calls
 
-A DIDWW number can reach Ana Sofía through OpenAI's SIP connection. OpenAI announces each call to `POST /calls/incoming` on the agent (port 8001), which checks the signature, continues the caller's open application or creates one, answers and speaks first. At most three phone calls run at once. A number we don't know gets the proactive opening in `agent/prompts/new_caller.md`.
+1. Run `make tunnel` and keep it open. Only `POST /calls/incoming` is reachable from outside.
+2. In OpenAI, add a webhook for `realtime.call.incoming` with the address `https://<public address>/calls/incoming`. Put its secret in `OPENAI_WEBHOOK_SECRET` and restart the agent.
+3. In DIDWW, create an inbound SIP trunk to `sip.api.openai.com`, port 5061, with TLS and SRTP. The user part is your OpenAI project ID. Assign your number to it.
 
-Run `make tunnel` and keep it open. It uses ngrok and lets the internet reach only `POST /calls/incoming`.
+At most three phone calls run at once. Phone calls are recorded and Ana Sof says so. Browser calls are not recorded.
 
-1. In the OpenAI project, add a webhook for `realtime.call.incoming` pointing to `https://<public address>/calls/incoming`. Put its signing secret in `.env` as `OPENAI_WEBHOOK_SECRET` and run `docker compose up -d agent`.
-2. In DIDWW, create an inbound SIP trunk: user part = OpenAI project ID, host `sip.api.openai.com`, port 5061, TLS, SRTP, caller ID in E.164. Assign the number to it.
+### Production
 
-A real phone call has not been tested yet.
+`make deploy` runs the frontend, backend and agent in one always-on Cloud Run instance, because a live call stays in one process. The database is Cloud SQL, recordings go to a private bucket and keys live in Secret Manager. There the OpenAI webhook is `https://<app address>/voice/calls/incoming`.
 
-## Architecture
+Use fictional data. There is one shared recruiter account and no automatic deletion of recordings yet. The local database can be reachable from your network on port 54322 with its default password, so use a network you trust.
 
-```mermaid
-flowchart LR
-    C[Candidate] <-->|Speech| UI[Chrome · Next.js 3000]
-    R[Recruiter] --> UI
-    UI <-->|WebRTC audio| O[OpenAI Realtime]
-    UI -->|/voice · session negotiation| A[FastAPI agent 8001]
-    A <-->|WebSocket events and tools| O
-    UI -->|/api · admin session| B[FastAPI backend 8000]
-    A -->|Context, answers, transcript, assessment| B
-    B --> P[(Supabase Postgres)]
-    B --> V[(Local audio volume)]
-```
+### Credits
 
-Next.js proxies both APIs. The interface uses stock shadcn/ui components and an olive, mist, teal, orange, yellow and blue palette. Home shows the flow from application to result or calls per day, one row per candidate under the stage they are in, a calendar and a globe of candidate cities. Candidates lists people, Applications lists screenings with their status totals, and each application holds its calls, transcripts, answer check and change history. The answer check puts the recording, the saved answers, the fixed rules and the Decisions API scores side by side and says why a call went to review. The screens refresh every three seconds. The flow chart is adapted from [Bklit UI](https://bklit.com). The globe is adapted from [Cult UI](https://www.cult-ui.com/docs/components/globe) and only marks the cities listed in `frontend/lib/cities.ts`. The agent handles [WebRTC negotiation](https://developers.openai.com/api/docs/guides/realtime-webrtc/) and opens a [server-side connection](https://developers.openai.com/api/docs/guides/realtime-server-controls/) to the same call. Audio travels directly between Chrome and OpenAI. Phone calls are recorded: Ana Sofía says so, the agent asks OpenAI for the audio of each turn and saves one WAV after the call. Browser calls are not recorded and have no switch for it. That code remains in `frontend/lib/use-call.ts`.
-
-The agent keeps active sockets and pending tool calls in one worker for up to 30 minutes. It reloads saved answers on every interview. Only the backend connects to Postgres. LangChain runs the structured post-call assessment.
-
-```text
-agent/
-├── main.py                    Session lifecycle and completion
-├── voice.py                   Model configuration, events and tool dispatch
-├── phone.py                   Incoming phone calls over SIP
-├── recording.py               Builds the WAV of a phone call
-├── judge.py                   Decisions API check and call summary
-├── middleware.py              before_agent: context, and the opening for new numbers
-├── client.py                  Internal backend requests
-├── prompts/
-│   ├── voice.md               Ana Sofía's tone and boundaries
-│   ├── known_caller.md        Opening for someone who already applied
-│   ├── new_caller.md          Proactive opening for a number we don't know
-│   ├── judge.md               Evidence and confirmation rules
-│   └── summary.md             Recruiter summary
-├── tools/
-│   ├── collect_information.py New answers
-│   ├── update_information.py  Explicit corrections
-│   ├── verify_licence.py      Deterministic yes, no or unclear
-│   └── withdraw_application.py
-└── skills/
-    └── screening.md           Questions, clarifications and recap
-```
-
-## Data model
-
-![Five-table screening model](docs/data-model.png)
-
-The [migrations](supabase/migrations) define the current schema. The second migration extends the original drawing with country, call model, completion and confirmation times, an assessment and links from logs to transcript offsets.
-
-| Table | Responsibility |
-|---|---|
-| candidates | Contact identity with optional international phone number |
-| applications | One screening process, current status and decision |
-| application_details | One row per application, initialized automatically. Partial answers survive disconnects |
-| conversations | One row per attempt with transcript, summary and assessment. Only one active attempt per application |
-| postal_codes | Every postal code in Mexico and Spain with the cities it belongs to. Built by `supabase/postal_codes.py` |
-| application_logs | Trigger-generated change history with actor and optional conversation offset |
-
-The ten screening fields are first name, surnames, country, city, postal code, licence status, availability, shift, experience by platform and start date. All ten must be answered for a complete screening. A postal code must exist in that country. One that is missing or belongs to another city goes to human review. Postal codes come from [GeoNames](https://www.geonames.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), regrouped by city. An explicit false or empty experience object counts as an answer. A missing value remains unknown. See [process design](docs/process-design.md).
-
-## Endpoints
-
-See interactive schemas for the [backend](http://127.0.0.1:8000/docs) and [agent](http://127.0.0.1:8001/docs). Paths below are relative to each service. Both expose GET /health.
-
-| Service | Method and path | Purpose |
-|---|---|---|
-| Backend | POST /auth/login, POST /auth/logout, GET /auth/me | Manage the signed HttpOnly cookie |
-| Backend | POST /applications, GET /applications, GET /applications/{id} | Create a candidate and application, or another application with candidate_id. List or inspect |
-| Backend | PATCH /applications/{id}/details | Send answered fields only. The agent sets correction=true for replacements |
-| Backend | GET /applications/{id}/logs | Inspect changes |
-| Backend | POST /applications/{id}/withdraw or /review | Withdraw or record a recruiter decision using the decision query parameter for review |
-| Backend | GET or POST /applications/{id}/conversations | List history or start an attempt (agent only for POST) |
-| Backend | GET or PATCH /conversations/{cid} | Read or append one turn (agent only for PATCH) |
-| Backend | POST /conversations/{cid}/complete | Agent submits its assessment. The backend computes the outcome |
-| Backend | POST or GET /conversations/{cid}/audio | Save or play a recording |
-| Agent | POST /sessions | Exchange application_id, model and SDP offer for a conversation ID and SDP answer |
-| Agent | DELETE /sessions/{cid} | Signal the worker to finish the call |
+Postal codes come from [GeoNames](https://www.geonames.org/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), regrouped by city. The flow chart is adapted from [Bklit UI](https://bklit.com) and the globe from [Cult UI](https://www.cult-ui.com/docs/components/globe).

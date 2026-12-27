@@ -1,0 +1,59 @@
+# One Cloud Run instance with three containers. A live call stays in one agent
+# process, so there is always exactly one instance and its CPU never sleeps.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: sazon
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "1"
+        run.googleapis.com/cpu-throttling: "false"
+        run.googleapis.com/execution-environment: gen2
+        run.googleapis.com/cloudsql-instances: PROJECT:REGION:sazon-db
+        run.googleapis.com/container-dependencies: '{"frontend":["backend","agent"],"agent":["backend"]}'
+    spec:
+      serviceAccountName: sazon-app@PROJECT.iam.gserviceaccount.com
+      timeoutSeconds: 3600
+      containers:
+        - name: frontend
+          image: REPO/frontend:TAG
+          ports: [{ containerPort: 3000 }]
+          resources: { limits: { cpu: "1", memory: 512Mi } }
+        - name: backend
+          image: REPO/python:TAG
+          command: [uvicorn, "backend.main:app", --host, 0.0.0.0, --port, "8000"]
+          resources: { limits: { cpu: "1", memory: 512Mi } }
+          startupProbe: { httpGet: { path: /health, port: 8000 }, periodSeconds: 3, failureThreshold: 40 }
+          volumeMounts: [{ name: recordings, mountPath: /recordings }]
+          env:
+            - { name: ADMIN_USERNAME, value: OrbioAI }
+            - { name: SECURE_COOKIE, value: "true" }
+            - { name: RECORDINGS, value: /recordings }
+            - { name: APP_URL, value: "https://sazon-985919234995.us-central1.run.app" }
+            - { name: SERVICE_AREAS, value: "Guadalajara,Madrid,Barcelona,Monterrey,Ciudad de México,Valencia" }
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: DATABASE_URL, key: latest } } }
+            - { name: ADMIN_PASSWORD_HASH, valueFrom: { secretKeyRef: { name: ADMIN_PASSWORD_HASH, key: latest } } }
+            - { name: SESSION_SECRET, valueFrom: { secretKeyRef: { name: SESSION_SECRET, key: latest } } }
+            - { name: INTERNAL_API_KEY, valueFrom: { secretKeyRef: { name: INTERNAL_API_KEY, key: latest } } }
+        - name: agent
+          image: REPO/python:TAG
+          command: [uvicorn, "agent.main:app", --host, 0.0.0.0, --port, "8001"]
+          resources: { limits: { cpu: "1", memory: 1Gi } }
+          startupProbe: { httpGet: { path: /health, port: 8001 }, periodSeconds: 3, failureThreshold: 40 }
+          env:
+            - { name: BACKEND_URL, value: "http://127.0.0.1:8000" }
+            - { name: VOICE_LANGUAGE, value: es }
+            - { name: LANGSMITH_TRACING, value: "false" }
+            - { name: OPENAI_API_KEY, valueFrom: { secretKeyRef: { name: OPENAI_API_KEY, key: latest } } }
+            - { name: OPENAI_WEBHOOK_SECRET, valueFrom: { secretKeyRef: { name: OPENAI_WEBHOOK_SECRET, key: latest } } }
+            - { name: INTERNAL_API_KEY, valueFrom: { secretKeyRef: { name: INTERNAL_API_KEY, key: latest } } }
+      volumes:
+        - name: recordings
+          csi:
+            driver: gcsfuse.run.googleapis.com
+            volumeAttributes: { bucketName: PROJECT-recordings }

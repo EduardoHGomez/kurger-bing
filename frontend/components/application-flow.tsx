@@ -28,8 +28,8 @@ const order = [...interviewed, ...resultKeys.filter((k) => !interviewed.includes
 
 // How far the call got. People without a finished call go straight to their result.
 function stageOf(app: Application, result: Result) {
-  if (!app.calls || result === "submitted" || result === "in_progress") return "To " + result;
-  return result === "incomplete" ? "Call unfinished" : "Interviewed";
+  if (!app.calls || result === "pending" || result === "on_call") return "To " + result;
+  return result === "scheduled" ? "Call unfinished" : "Interviewed";
 }
 
 // All applications, then how far the call got, then the result.

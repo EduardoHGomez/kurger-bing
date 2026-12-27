@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Phone } from "lucide-react";
@@ -27,10 +27,11 @@ import {
   finished,
   nameOf,
 } from "@/lib/api";
+import { useLive } from "@/lib/use-live";
 
 export default function ApplicationPage() {
   const { id } = useParams<{ id: string }>();
-  const { apps, ready, reload } = useApplications();
+  const { apps, calls: running, ready, reload } = useApplications();
   const [calls, setCalls] = useState<Conversation[] | null>(null);
   const [changes, setChanges] = useState<Change[]>([]);
   const [selected, setSelected] = useState("");
@@ -55,34 +56,31 @@ export default function ApplicationPage() {
     };
   }, [id, a]);
 
-  // Phone calls happen outside this browser, so follow them here as they are spoken.
-  const [now, setNow] = useState({ on_call: false, speaking: "" });
+  // Follow a call here as it is spoken, also one that came by phone.
+  const [speaking, setSpeaking] = useState("");
   const open = calls?.find((c) => !c.ended_at)?.id;
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const [c, live] = await Promise.all([
-          api<Conversation>("/api/conversations/" + open),
-          api("/voice/sessions/" + open),
-        ]);
-        if (!active) return;
-        setCalls((all) => all && all.map((x) => (x.id === open ? c : x)));
-        setNow(live);
-      } catch {
-        // The next poll tries again.
-      }
-      if (active) timer = setTimeout(poll, 500);
-    };
-    void poll();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      setNow({ on_call: false, speaking: "" });
-    };
-  }, [open]);
+  const onCall = running.find((c) => c.conversation_id === open);
+  const asked = useRef(0);
+  const finishedTurn = useRef(false);
+  useLive((m) => {
+    if (m.type === "speaking" && m.conversation_id === open) {
+      // Keep the finished words on screen until their saved copy arrives.
+      finishedTurn.current = !m.text;
+      if (m.text) setSpeaking(m.text);
+    }
+    if (m.type !== "saved" || m.conversation_id !== open) return;
+    const mine = ++asked.current;
+    api<Conversation>("/api/conversations/" + open)
+      .then((c) => {
+        // Two answers can come back out of order. Only the last one counts.
+        if (mine !== asked.current) return;
+        setCalls((all) => all && all.map((x) => (x.id === c.id ? c : x)));
+        if (finishedTurn.current) setSpeaking("");
+      })
+      .catch(() => {});
+  });
+  // Opened in the middle of a sentence: start from what was already said.
+  useEffect(() => setSpeaking(onCall?.speaking || ""), [onCall]);
 
   if (!a)
     return (
@@ -95,10 +93,10 @@ export default function ApplicationPage() {
       </Page>
     );
   const call = calls?.find((c) => c.id === selected) || calls?.[0];
-  const live = !!call && call.id === open && now.on_call;
-  async function review(decision: string) {
+  const live = !!call && call.id === open && !!onCall;
+  async function review(status: string) {
     try {
-      await api("/api/applications/" + id + "/review?decision=" + decision, "POST");
+      await api("/api/applications/" + id + "/review?status=" + status, "POST");
       setError("");
       await reload();
     } catch (e: any) {
@@ -116,7 +114,7 @@ export default function ApplicationPage() {
       action={
         latest &&
         !finished(a) &&
-        a.status !== "in_progress" && (
+        a.stage !== "call" && (
           <Button asChild>
             <Link href={"/call?candidate=" + a.candidate_id}>
               <Phone />
@@ -134,7 +132,7 @@ export default function ApplicationPage() {
       <div className="grid items-start gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
         {/* Stays in view while the transcript grows, with its own scroll on short screens. */}
         <div className="grid gap-6 lg:sticky lg:top-6 lg:max-h-[calc(100svh-3rem)] lg:overflow-y-auto">
-          {a.status === "human_review" && (
+          {a.stage === "review" && (
             <Card>
               <CardHeader>
                 <CardTitle>Your decision</CardTitle>
@@ -149,7 +147,7 @@ export default function ApplicationPage() {
                 <Button variant="outline" onClick={() => review("unqualified")}>
                   Mark unqualified
                 </Button>
-                <Button variant="outline" onClick={() => review("incomplete")}>
+                <Button variant="outline" onClick={() => review("scheduled")}>
                   Needs another call
                 </Button>
               </CardContent>
@@ -204,7 +202,7 @@ export default function ApplicationPage() {
                     turns={call.transcript}
                     recording={call.recording_url}
                     live={live}
-                    speaking={live ? now.speaking : ""}
+                    speaking={live ? speaking : ""}
                   />
                 ) : (
                   <p className="text-muted-foreground">No calls yet.</p>

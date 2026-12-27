@@ -2,7 +2,7 @@ import re
 import unicodedata
 
 # Every word must be known. One unexpected word ("pero", "creo", "trámite")
-# makes the answer unclear, so Ana Sofía asks again instead of guessing.
+# makes the answer unclear, so Ana Sof asks again instead of guessing.
 shared = set(
     "tengo la mi una licencia de conducir manejo manejar esta vigente "
     "todavia aun que claro i do have a license licence".split()

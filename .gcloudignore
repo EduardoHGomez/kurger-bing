@@ -1,0 +1,19 @@
+# Only what the two images need leaves this machine.
+*
+!agent/
+!agent/**
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+!pyproject.toml
+!uv.lock
+!Dockerfile
+!.dockerignore
+!deploy/
+!deploy/cloudbuild.yaml
+frontend/node_modules/
+frontend/.next/
+**/.env*
+**/__pycache__/
+*.tsbuildinfo

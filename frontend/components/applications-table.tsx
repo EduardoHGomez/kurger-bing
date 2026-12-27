@@ -3,7 +3,7 @@ import Link from "next/link";
 import { createColumnHelper } from "@tanstack/react-table";
 import { DataTable, Features, SortHeader } from "@/components/data-table";
 import { Status } from "@/components/status";
-import { Application, dateOf, display, nameOf, statusLabels, statusOf } from "@/lib/api";
+import { Application, dateOf, display, nameOf, statusLabels } from "@/lib/api";
 
 const column = createColumnHelper<Features, Application>();
 const columns = column.columns([
@@ -30,7 +30,7 @@ const columns = column.columns([
     sortFn: "basic",
     header: ({ column }) => <SortHeader column={column}>Calls</SortHeader>,
   }),
-  column.accessor((a) => statusLabels[statusOf(a)] || statusOf(a), {
+  column.accessor((a) => statusLabels[a.status] || a.status, {
     id: "status",
     sortFn: "text",
     header: ({ column }) => <SortHeader column={column}>Status</SortHeader>,

@@ -3,7 +3,9 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1
+# Next.js fixes the proxy addresses at build time.
+ARG BACKEND_URL AGENT_URL
+ENV NEXT_TELEMETRY_DISABLED=1 BACKEND_URL=$BACKEND_URL AGENT_URL=$AGENT_URL
 RUN npm run build
 FROM node:22-alpine
 WORKDIR /app
