@@ -11,7 +11,6 @@ from openai import OpenAI
 from .voice import config
 
 model = "gpt-realtime-2.1"  # Phone calls use Realtime, not Live.
-notice = "\nEsta llamada se graba. En tu primer turno, justo después de presentarte, di “Esta llamada se graba.” y continúa con tu apertura."
 max_calls = 3  # Anyone can dial the number, so cap the simultaneous cost.
 
 
@@ -52,6 +51,7 @@ async def answer(call_id, ctx):
         "wss://api.openai.com/v1/realtime?call_id=" + call_id,
         additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]},
         open_timeout=10,
+        close_timeout=2,
         max_size=None,  # The audio of a long turn is over the 1 MB default.
     )
     await ws.send(json.dumps({"type": "response.create"}))

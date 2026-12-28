@@ -41,7 +41,7 @@ def function(name, description, props, required=()):
 reason = {
     "reason": {
         "type": "string",
-        "description": "En español y en una frase corta: qué dijo la persona que justifica estos datos.",
+        "description": "One short sentence in Spanish: what the person said that supports this.",
     }
 }
 tools = [
@@ -79,6 +79,8 @@ hang_up = function(
 )
 
 
+# More years of experience than this may be a mishearing, so she asks again.
+max_years = 40
 unsaved = "Could not validate or save. Clarify the answer."
 
 
@@ -108,7 +110,7 @@ def config(model, instructions):
     }
     if model == live_model:
         cfg["instructions"] += (
-            "\nDelega en segundo plano cada dato nuevo y cada corrección al modelo de apoyo. Sigue con la próxima pregunta sin narrar la delegación."
+            "\nDelegate every new answer and every correction to the support model in the background. Go on to the next question without narrating it."
         )
         cfg["input"] = [
             {
@@ -116,7 +118,7 @@ def config(model, instructions):
                 "content": [
                     {
                         "type": "input_text",
-                        "text": "Saluda en español de inmediato y espera la respuesta.",
+                        "text": "Greet the person in Spanish right away and wait for the answer.",
                     }
                 ],
             }
@@ -125,7 +127,7 @@ def config(model, instructions):
             "type": "responses",
             "responses": {
                 "model": os.environ["DELEGATED_MODEL"],
-                "instructions": "Apoya a Ana Sof en silencio. Usa las herramientas y devuelve resultados breves.\n"
+                "instructions": "Support Ana Sof silently. Use the tools and return short results.\n"
                 + instructions,
                 "tools": tools,
                 "parallel_tool_calls": False,
@@ -208,6 +210,7 @@ class Interview:
         self.drained = asyncio.Event()
         self.playing = None  # Whether she can still be heard. None until OpenAI says.
         self.leaving = None  # Latest moment to hang up, once she said goodbye.
+        self.doubted = None  # Years of experience she still has to confirm.
 
     def offset(self):
         return int((time.monotonic() - self.start) * 1000)
@@ -248,6 +251,15 @@ class Interview:
         op = save if name == "collect_information" else update
         # The reason stays in the transcript, next to the call that gave it.
         values = {k: v for k, v in args.items() if k != "reason"}
+        years = values.get("delivery_experience")
+        if isinstance(years, dict) and years != self.doubted:
+            if any(isinstance(n, (int, float)) and n > max_years for n in years.values()):
+                # Refused once. The same answer is saved after the person confirms it.
+                self.doubted = years
+                return {
+                    "success": False,
+                    "error": f"Nothing saved. Over {max_years} years. Ask if it is right. If they confirm, call this again with the same answers.",
+                }
         return await op(self.aid, self.cid, ms, values)
 
     def goodbye(self, words):

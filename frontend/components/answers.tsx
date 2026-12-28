@@ -1,4 +1,5 @@
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Status } from "@/components/status";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Application, display, labels } from "@/lib/api";
 
 export function Answers({ a }: { a?: Application }) {
@@ -6,6 +7,11 @@ export function Answers({ a }: { a?: Application }) {
     <Card>
       <CardHeader>
         <CardTitle>Answers</CardTitle>
+        {a && (
+          <CardAction>
+            <Status a={a} />
+          </CardAction>
+        )}
       </CardHeader>
       <CardContent>
         <dl className="grid gap-3 text-sm">

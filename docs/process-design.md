@@ -5,7 +5,7 @@ A recruiter launches a browser interview for a delivery driver. The goal is to c
 ## Interview
 
 1. Obtain permission to send audio and save a transcript. Recording is a separate opt-in. Ana Sof introduces herself and checks whether the candidate has time.
-2. Ask one question per turn. A +52 or +34 prefix offers context only. Ask where the candidate wants to work. Always collect the full name in one question and clarify ambiguous surnames.
+2. Ask one question per turn. A +52 or +34 prefix offers context only. Name that country and ask whether they want to work there. Always collect the full name in one question and clarify ambiguous surnames.
 3. Save clear answers immediately. Acknowledge success only after the tool returns. Clarify ambiguity up to twice. Leave an unresolved field blank and continue.
 4. Ask for the postal code of the area where they want to work. It must exist in the country and belong to the city. If it does not match, ask which of the two is right.
 5. Ask whether the licence is current. The deterministic tool classifies the wording supplied by the model. It cannot verify a government document. An unclear response requires clarification.
@@ -26,7 +26,7 @@ A separate model compares the saved fields with the transcript and reports disag
 | Evidence | Outcome | Next action |
 |---|---|---|
 | Confirmed withdrawal | Withdrawn | Stop collection |
-| Any missing field | Incomplete | Resume with saved context |
+| Any missing field | Call scheduled | Resume with saved context |
 | Unavailable assessment, conflicting evidence or missing confirmation | Human review | Check the transcript and corrections, then resolve or retry |
 | Confirmed answers with no current licence | Unqualified | Inspect the evidence |
 | City not recognised as a configured area | Human review | Check for a misspelling or nearby town |

@@ -158,3 +158,74 @@ update screening.conversations v set transcript=(
   from jsonb_array_elements(v.transcript) with ordinality as x(t,i))
 from filled f where f.application_id=v.application_id and jsonb_array_length(v.transcript)>0;
 commit;
+
+-- Invented CVs, only for sample people who do not have one. No delivery jobs, because none of them saved any.
+do $$
+declare
+    jobs jsonb:='[
+      {"role":"Auxiliar de almacén","company":"Almacenes Norvia","points":["Recepción y acomodo de mercancía","Preparación de pedidos con lector de códigos"]},
+      {"role":"Ayudante de cocina","company":"Cocina La Jacaranda","points":["Preparación de ingredientes y empaquetado de comida","Limpieza y orden del área de trabajo"]},
+      {"role":"Atención en sala","company":"Café Almendro","points":["Atención de mesas y cobro","Apoyo en la apertura y el cierre del local"]},
+      {"role":"Atención en caja","company":"Supermercados Brisal","points":["Cobro en efectivo y con tarjeta","Arqueo de caja al final del turno"]},
+      {"role":"Reposición en tienda","company":"Tiendas Monteluz","points":["Reposición de estantes y control de caducidades","Ayuda a clientes en piso de venta"]},
+      {"role":"Atención en mostrador","company":"Paquetería Veloma","points":["Registro y clasificación de paquetes","Entrega en ventanilla y resolución de dudas"]},
+      {"role":"Auxiliar de ferretería","company":"Ferretería El Tornillo Azul","points":["Atención a clientes y surtido de pedidos","Inventario semanal"]},
+      {"role":"Auxiliar de bodega","company":"Bodega Cuatro Vientos","points":["Carga y descarga de mercancía","Registro de entradas y salidas"]}
+    ]';
+    profiles text[]:=array[
+      'Persona puntual y responsable. Busco empezar a trabajar en reparto y aportar lo aprendido en trabajos anteriores.',
+      'Me organizo bien, aprendo rápido y disfruto el trato con la gente. Quiero dar el paso al reparto a domicilio.',
+      'Acostumbro cumplir horarios y trabajar en equipo. Busco un puesto de reparto con estabilidad.',
+      'Trato amable y constancia en el trabajo diario. Me interesa el reparto para seguir creciendo.'];
+    skills text[]:=array['Puntualidad','Trato con clientes','Trabajo en equipo','Cobro en efectivo y con terminal','Orientación en la ciudad',
+      'Uso de aplicaciones móviles','Organización de pedidos','Resistencia física','Resolución de imprevistos','Control de inventario'];
+    months text[]:=array['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
+    rec record; job jsonb; experience jsonb; education jsonb; finish date; started date; y int; mx boolean;
+begin
+  for rec in
+    select c.id, bool_and(d.has_license) as licence, max(d.country) as country,
+      row_number() over (order by random())::int as n
+    from screening.candidates c
+    join screening.applications a on a.candidate_id=c.id
+    join screening.application_details d on d.application_id=a.id
+    where c.cv is null
+    group by c.id
+    having bool_and(a.id::text like 'de000000-0000-4000-8000-%')
+  loop
+    experience:='[]';
+    finish:=date '2026-12-01'-floor(random()*4)::int*interval '1 month';
+    for job in select j from jsonb_array_elements(jobs) j order by random() limit 2+floor(random()*2)::int loop
+      started:=finish-(8+floor(random()*17)::int)*interval '1 month';
+      experience:=experience||(job||jsonb_build_object(
+        'from',months[extract(month from started)::int]||' '||extract(year from started),
+        'to',case when finish=date '2026-12-01' then 'actualidad'
+          else months[extract(month from finish)::int]||' '||extract(year from finish) end));
+      finish:=started-(1+floor(random()*4)::int)*interval '1 month';
+    end loop;
+
+    mx:=rec.country='México';
+    y:=2013+floor(random()*4)::int;
+    education:=jsonb_build_array(jsonb_build_object(
+      'title',case when mx then 'Preparatoria' else 'Bachillerato' end,
+      'school',case when mx then 'Preparatoria Los Arcos' else 'IES Ribera Clara' end,
+      'from',y::text,'to',(y+3)::text));
+    if random()<0.5 then
+      education:=education||jsonb_build_object(
+        'title',case when mx then 'Secundaria' else 'Graduado en ESO' end,
+        'school',case when mx then 'Secundaria Valle Sereno' else 'IES Monte Azul' end,
+        'from',(y-3)::text,'to',y::text);
+    end if;
+
+    update screening.candidates set cv=jsonb_build_object(
+      'template',(array['columns','bars','rows'])[1+rec.n%3],
+      'title',experience->0->>'role',
+      'profile',profiles[1+floor(random()*array_length(profiles,1))::int],
+      'experience',experience,
+      'education',education,
+      'skills',to_jsonb(
+        case when rec.licence then array['Licencia de conducir vigente'] else '{}'::text[] end
+        ||array(select s from unnest(skills) s order by random() limit 4+floor(random()*3)::int)),
+      'languages',case when random()<0.4 then '["Español (nativo)","Inglés (básico)"]'::jsonb else '["Español (nativo)"]'::jsonb end)
+    where id=rec.id;
+  end loop;
+end $$;

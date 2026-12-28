@@ -125,7 +125,7 @@ export function Workspace({ children }: { children: React.ReactNode }) {
           <SidebarHeader>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton size="lg" asChild className="h-16">
+                <SidebarMenuButton size="lg" asChild className="h-16 justify-center">
                   <Link href="/">
                     <img
                       src={logo.src}

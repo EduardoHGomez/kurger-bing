@@ -9,10 +9,11 @@ import time
 import unicodedata
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import psycopg
 from dotenv import load_dotenv
@@ -287,6 +288,11 @@ def get(id: UUID, conn=Depends(db), who=Depends(user)):
     return {**a, "postal_check": postal_check(conn, a["details"])}
 
 
+@app.get("/candidates/{id}/cv")
+def cv(id: UUID, conn=Depends(db), who=Depends(user)):
+    return one(conn, "select cv from candidates where id=%s", (id,))["cv"]
+
+
 class Vector(BaseModel):
     embedding: list[float] = Field(min_length=1536, max_length=1536)
 
@@ -381,6 +387,12 @@ def patch(
                 422, f"Nothing saved. Postal code {code} does not exist there"
             )
         changes["postal_code"] = data.postal_code = code
+    # The last place we hire where today ends, so an evening call can still say today.
+    today = datetime.now(ZoneInfo("America/Tijuana")).date()
+    if data.start_date and data.start_date < today:
+        raise HTTPException(
+            422, f"Nothing saved. {data.start_date} has passed. Ask for another date"
+        )
     if (
         who == "voice_agent"
         and not correction
@@ -470,7 +482,8 @@ def begin(id: UUID, model: str, conn=Depends(db)):
     ).fetchone():
         raise HTTPException(409, "Interview already running")
     conn.execute(
-        "update applications set stage='call',status='on_call' where id=%s", (id,)
+        "update applications set stage='call',status='on_call',missed_calls=0 where id=%s",
+        (id,),
     )
     return one(
         conn,
@@ -587,6 +600,22 @@ def review(
         conn,
         "update applications set stage=%s,status=%s where id=%s and stage='review' returning *",
         ("reach_out" if status == "scheduled" else "decision", status, id),
+    )
+
+
+@app.post("/applications/{id}/missed-call")
+def missed_call(id: UUID, conn=Depends(db), who=Depends(user)):
+    """Nobody answered. Try again later, or stop after five in a row."""
+    if lock_app(conn, id)["stage"] != "reach_out":
+        raise HTTPException(409, "This application is not waiting for a call")
+    actor(conn, who)
+    return one(
+        conn,
+        """update applications set missed_calls=missed_calls+1,
+          stage=case when missed_calls+1>=5 then 'decision' else 'reach_out' end,
+          status=case when missed_calls+1>=5 then 'unreachable' else 'scheduled' end
+          where id=%s returning *""",
+        (id,),
     )
 
 

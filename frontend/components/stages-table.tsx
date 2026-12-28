@@ -14,8 +14,8 @@ const stages: { label: string; statuses: string[]; text?: (a: Application) => st
     text: (a) => a.calls + (a.calls === 1 ? " call" : " calls"),
   },
   { label: "In review", statuses: ["needs_review"], text: () => "To review" },
-  // Shows the result itself: qualified, unqualified or withdrawn.
-  { label: "Completed", statuses: ["qualified", "unqualified", "withdrawn"] },
+  // Shows the result itself: qualified, unqualified, unreachable or withdrawn.
+  { label: "Completed", statuses: ["qualified", "unqualified", "unreachable", "withdrawn"] },
 ];
 
 const column = createColumnHelper<Features, Candidate>();

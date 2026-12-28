@@ -11,6 +11,7 @@ export type Application = {
   phone_number: string | null;
   stage: "reach_out" | "call" | "review" | "decision";
   status: string;
+  missed_calls: number;
   created_at: string;
 };
 export type Turn = {
@@ -126,6 +127,7 @@ export const statusLabels: Record<string, string> = {
   needs_review: "In review",
   qualified: "Qualified",
   unqualified: "Unqualified",
+  unreachable: "Unreachable",
   withdrawn: "Withdrawn",
 };
 export const dateOf = (s: string) =>

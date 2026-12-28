@@ -216,6 +216,7 @@ dependencies = [
     { name = "psycopg", extra = ["binary"] },
     { name = "python-dotenv" },
     { name = "python-multipart" },
+    { name = "tzdata" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
 ]
@@ -237,6 +238,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.11" },
     { name = "python-dotenv", specifier = ">=1.2.5" },
     { name = "python-multipart", specifier = ">=0.0.37" },
+    { name = "tzdata", specifier = ">=2026.6" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.58.0" },
     { name = "websockets", specifier = ">=17.4" },
 ]

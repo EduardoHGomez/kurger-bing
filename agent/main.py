@@ -90,6 +90,19 @@ async def monitor(interview, ws, stop):
             running.pop(interview.cid, None)
 
 
+async def release(aid):
+    """Close this person's older phone call. OpenAI can report a hang-up a minute late."""
+    for c in await api("GET", f"/applications/{aid}/conversations"):
+        if c["ended_at"]:
+            continue
+        if c["id"] not in running:
+            await finish(aid, c["id"])  # Left open by a restart.
+        elif running[c["id"]][1].phone:
+            stop, _, task = running[c["id"]]
+            stop.set()
+            await asyncio.wait({task}, timeout=20)
+
+
 async def answer(call_id, number):
     """Take one phone call from ringing to the finished assessment."""
     cid = None
@@ -98,7 +111,8 @@ async def answer(call_id, number):
             return await phone.control(call_id, "reject", status_code=486)
         try:
             aid = (await api("POST", "/calls", json={"phone_number": number}))["id"]
-            ctx = await before_agent(aid, phone.notice)
+            await release(aid)
+            ctx = await before_agent(aid)
             cid = (
                 await api(
                     "POST",

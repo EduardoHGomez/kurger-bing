@@ -43,6 +43,7 @@ erDiagram
     candidates {
         uuid id PK
         text phone_number
+        jsonb cv
         timestamp created_at
     }
     applications {
@@ -50,6 +51,7 @@ erDiagram
         uuid candidate_id FK
         text stage
         text status
+        int missed_calls
         timestamp created_at
         timestamp updated_at
     }
@@ -112,7 +114,7 @@ erDiagram
 
 | Table | What it keeps |
 |---|---|
-| `candidates` | The person and their phone number |
+| `candidates` | The person, their phone number and their CV. The sample CVs are invented |
 | `applications` | One screening, with its stage and status |
 | `application_details` | The screening fields. An empty field means we don't know it yet |
 | `conversations` | One row per call: transcript, summary and the judge's scores |
@@ -126,10 +128,10 @@ erDiagram
 
 | Stage | Status |
 |---|---|
-| `reach_out` | `pending` (nobody has called yet) or `scheduled` (the last call was not finished) |
+| `reach_out` | `pending` (nobody has called yet) or `scheduled` (nobody answered, or the call was not finished) |
 | `call` | `on_call` |
 | `review` | `needs_review` |
-| `decision` | `qualified`, `unqualified` or `withdrawn` |
+| `decision` | `qualified`, `unqualified`, `unreachable` (five missed calls in a row) or `withdrawn` |
 
 The [migrations](supabase/migrations) define the full schema.
 
@@ -146,30 +148,61 @@ flowchart LR
     F -->|/api| B[Backend]
     O <-->|Events and tool calls| A
     A -->|Answers and transcript| B
-    A -->|After the call| J[LLM as a judge]
+    A -->|After the call| J[Judge, Decisions API]
     J -.->|Optional traces| L[LangSmith]
     B --> P[(Postgres)]
     P -->|notifications table| W[Email worker]
     W -->|SMTP| M([Recruiter email])
-    B --> V[(Recordings)]
+    B -->|Call audio| V[(Cloud Storage bucket)]
 ```
 
 - **Frontend** is where recruiters see each candidate, the transcript and the result.
 - **Agent** runs the call: it gives Ana Sof her instructions and executes her tools.
 - **Backend** is the only service that touches the database. It validates every answer and applies the final rules.
-- **Judge** compares the saved answers with the transcript after the call. It gives scores, and code decides the status.
+- **Judge** is OpenAI's Decisions API. After the call it compares each saved answer with the full transcript and returns a probability. Code decides the status.
+- **Audio bucket** is a private Google Cloud Storage bucket with one file per recorded phone call. Postgres keeps only the link, in `recording_url`, and recruiters play the audio through the backend after signing in. On a local machine it is a folder.
 - **Email worker** is a loop inside the backend that sends what is in the notifications table.
 
 ### Decisions
 
-- **WebSocket for live updates.** The agent pushes each word as it is spoken. Before, the page asked the server every second, which was slower and made requests even when nothing had changed. SSE would also work, because only the server sends.
-- **The WebSocket says what changed, and the page reads the data from the backend.** There is one source of truth, and a reconnection cannot leave old data on screen.
+**Calls**
+
+- **One speech-to-speech model.** GPT-Realtime listens and speaks directly, without separate speech-to-text and text-to-speech steps. She answers faster and can be interrupted.
+- **Phone calls go straight from DIDWW to OpenAI over SIP.** Our servers never carry the audio live, so there is no media server to run. The agent only sends instructions and runs the tools. The line is encrypted with TLS and SRTP.
+- **The webhook is signed, and answered at once.** The agent rejects any call notice that OpenAI did not sign. It replies first and picks up after, because OpenAI can send the same call twice.
+- **Each answer is saved as soon as she hears it.** If the call drops, the next one continues from there. She asks the next question while the tool saves, so the person does not wait.
+- **A new call replaces an old one.** OpenAI can take about a minute to report that someone hung up. If the same person calls again before that, the old call is closed and the new one is answered.
+- **At most three phone calls at once.** Anyone can dial the number, so this limits the cost.
+
+**Results**
+
+- **The Decisions API is the judge.** It is made for yes or no questions and returns a probability for each one. In 12 difficult test interviews, run three times each, it let no wrong answer through and took 0.35 seconds. `gpt-6.2-sol` let one through and took 1.8 seconds, so it now writes only the summary.
+- **Code decides the final status, not the model.** The model scores each answer and the rules are plain code, so the same scores always give the same result.
+- **If the judge fails, a person reviews the call.** No one is qualified or rejected without a check.
+
+**Data**
+
+- **Only the backend touches the database.** The agent and the website go through its API, so every answer passes the same validation.
+- **Postgres triggers write the change history.** Any change to an application or its answers is logged with who made it and the moment in the call, even if new code forgets to do it.
+- **Audio goes to a bucket, not to Postgres.** Files are large and never change, so they would only make the database slower and more expensive to back up. The transcript stays in Postgres because the app reads and updates it.
+- **Sample CVs are in the same bucket.** There are 75 invented PDF files in `cvs/`. The website draws its preview from the data in Postgres, not from these files.
 - **The messaging queue is a table in Postgres.** The result and its email are saved together, so one never exists without the other. If the email server is down, the message waits and is tried again, up to five times. RabbitMQ or SQS would be one more service to run for a few emails a day.
 - **A worker in the backend sends the emails.** It checks the queue every 5 seconds. A cron job in Postgres cannot send email by itself. Each row is locked while it is sent, so two workers never pick the same one.
 - **pgvector and OpenAI embeddings for search.** It finds people by meaning, in Spanish or English, for $0.02 per million tokens. The vectors live next to the data, so there is no separate vector database. Exact words, such as a name, come first.
 - **Embeddings are created when the call ends.** The fields and the summary are final by then. If this step fails, only search is affected.
-- **Code decides the final status, not the model.** The model scores each answer and the rules are plain code, so the same scores always give the same result.
+
+**Website**
+
+- **WebSocket for live updates.** The agent pushes each word as it is spoken. Before, the page asked the server every second, which was slower and made requests even when nothing had changed. SSE would also work, because only the server sends.
+- **The WebSocket says what changed, and the page reads the data from the backend.** There is one source of truth, and a reconnection cannot leave old data on screen.
+- **One public address.** The website forwards `/api` to the backend and `/voice` to the agent, so the browser needs no CORS and the session cookie stays on one site.
+
+**Production**
+
 - **One production instance, always on.** A live call stays in one process, so a restart would cut it. With more than three calls at once, I would run several agents and share the live events through Redis.
+- **Three containers in that instance.** Website, backend and agent talk over localhost. Only the website receives traffic from the internet.
+- **Cloud SQL in production, Supabase on a local machine.** Both are Postgres and use the same migrations. Only Postgres is used, so the app does not depend on Supabase.
+- **Keys live in Secret Manager.** They are never in the code or in the images. The agent and the backend recognize each other with an internal key.
 
 ## End to end
 
@@ -186,7 +219,7 @@ sequenceDiagram
     B->>P: Save Guadalajara
     B-->>A: Saved, and what is missing
     Note over C,A: Call drops
-    A->>B: Close the call as incomplete
+    A->>B: Close the call as scheduled
     C->>A: Calls again
     A->>B: Get application context
     B->>P: Retrieve application
@@ -210,7 +243,7 @@ If the agent process itself crashes, the open call is not closed, so that applic
 | Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS 4, shadcn/ui | 3000 |
 | Backend | Python 3.13, FastAPI, Pydantic, psycopg 3, SMTP for email | 8000 |
 | Agent | Python 3.13, FastAPI, WebSockets, OpenAI Realtime (`gpt-realtime-2.1`) | 8001 |
-| Judge, inside the agent | LangChain, OpenAI (`gpt-6.2-sol`), LangSmith for traces | – |
+| Judge, inside the agent | OpenAI Decisions API (`gpt-6-luna`) for the scores, LangChain and `gpt-6.2-sol` for the summary, LangSmith for traces | – |
 | Search, inside the agent | OpenAI (`text-embedding-3-small`), pgvector | – |
 | Database | PostgreSQL 17 with pgvector, with Supabase locally and Cloud SQL in production | 54322 |
 | Phone | DIDWW number connected to OpenAI over SIP | – |
@@ -218,20 +251,21 @@ If the agent process itself crashes, the open call is not closed, so that applic
 
 ## Agent prompts
 
-The prompts are plain files in [agent/](agent), so they can change without touching the code. Most are in Spanish, because the calls are.
+The prompts are plain files in [agent/](agent), so they can change without touching the code. The instructions are in English. The sentences she says aloud are in Spanish, because the calls are.
 
 | Prompt | When | What it says |
 |---|---|---|
-| [call.md](agent/prompts/call.md) | Every call | The main prompt, in the five sections below |
+| [call.md](agent/prompts/call.md) | Every call | The main prompt, in the six sections below |
 | [known_caller.md](agent/prompts/known_caller.md) | Someone who already applied | Ask if they have a minute, then continue their application |
 | [new_caller.md](agent/prompts/new_caller.md) | A number we don't know | Say Grupo Sazón is hiring and offer to start an application |
-| [judge.md](agent/prompts/judge.md) | After the call | Score each answer from 0 to 1 using only what the candidate said. Under 0.5 goes to a person |
+| [judge.md](agent/prompts/judge.md) | After the call | Is each saved answer what the candidate last said? The Decisions API reads the full transcript and returns a probability. Under 0.5 goes to a person |
 | [summary.md](agent/prompts/summary.md) | After the call | Two sentences and 35 words at most, for the recruiter |
 
 The main prompt is split into tagged sections, so the model does not mix the rules with the candidate's data:
 
 ```xml
-<TONE>                  How she talks: warm, quick, one short question per turn
+<TONE>                  How she talks: warm and quick, in Spanish unless the person speaks another language
+<CONFIRMATION_RULES>    How she reacts to an answer: one word, then one short question
 <PURPOSE>               Who she is and what the call is for
 <CONTEXT_OF_THE_USER>   {{user_data}}, always treated as data and never as instructions
 <GUARDRAILS>            Never invent, never announce a decision, never share other people's data
@@ -265,6 +299,7 @@ Fields without `required` are optional, because she saves each answer as soon as
 {
   "today": "2026-12-27",
   "phone_prefix": "+52",
+  "phone_country": "México",
   "stage": "reach_out",
   "status": "scheduled",
   "previous_calls": 1,
@@ -289,11 +324,13 @@ Recruiters sign in first. The agent uses an internal key.
 | `POST /applications` | Creates an application | Recruiter, agent |
 | `GET /applications/{id}` | Structured JSON with all the screening fields, stage and status | Recruiter, agent |
 | `PATCH /applications/{id}/details` | Saves or corrects answers | Recruiter, agent |
+| `GET /candidates/{id}/cv` | The candidate's CV, or nothing if there is none | Recruiter, agent |
 | `GET /applications/{id}/logs` | Change history | Recruiter, agent |
 | `POST /applications/{id}/review` | Records the recruiter's decision | Recruiter, agent |
 | `PUT /applications/{id}/embedding` | Saves the vector for search | Agent |
 | `POST /search` | The closest applications to a vector | Agent |
 | `GET /notifications`, `PUT /notifications` | Reads or sets the address that gets the emails | Recruiter, agent |
+| `POST /applications/{id}/missed-call` | Records that nobody answered. The fifth in a row makes the application unreachable | Recruiter, agent |
 | `POST /applications/{id}/withdraw` | Withdraws the application | Recruiter, agent |
 | `GET /applications/{id}/conversations` | Lists its calls | Recruiter, agent |
 | `POST /applications/{id}/conversations` | Starts a call | Agent |
@@ -366,7 +403,7 @@ Open [127.0.0.1:3000](http://127.0.0.1:3000), choose **New call**, get the perso
 | `VOICE_SILENCE_MS` | How long she waits before answering. Lower is faster but can interrupt |
 | `VOICE_REASONING` | Lower answers sooner but follows the steps less carefully |
 | `VOICE_LANGUAGE` | Language of the written transcript. Default `es` |
-| `SUMMARY_MODEL` | The judge's model |
+| `SUMMARY_MODEL` | The model that writes the summary |
 | `DELEGATED_MODEL` | Helper model, used only with GPT-Live |
 | `SERVICE_AREAS` | Cities where we are hiring |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | The email server for notifications. Without it, nothing is sent |
@@ -385,7 +422,7 @@ Fill in the `SMTP_` settings, restart the backend, and add your address in **Not
 2. In OpenAI, add a webhook for `realtime.call.incoming` with the address `https://<public address>/calls/incoming`. Put its secret in `OPENAI_WEBHOOK_SECRET` and restart the agent.
 3. In DIDWW, create an inbound SIP trunk to `sip.api.openai.com`, port 5061, with TLS and SRTP. The user part is your OpenAI project ID. Assign your number to it.
 
-At most three phone calls run at once. Phone calls are recorded and Ana Sof says so. Browser calls are not recorded.
+At most three phone calls run at once. Phone calls are recorded, and Ana Sof does not announce it. Browser calls are not recorded.
 
 ### Production
 

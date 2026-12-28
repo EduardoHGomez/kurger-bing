@@ -94,9 +94,10 @@ export default function ApplicationPage() {
     );
   const call = calls?.find((c) => c.id === selected) || calls?.[0];
   const live = !!call && call.id === open && !!onCall;
-  async function review(status: string) {
+  const review = (status: string) => post("/review?status=" + status);
+  async function post(action: string) {
     try {
-      await api("/api/applications/" + id + "/review?status=" + status, "POST");
+      await api("/api/applications/" + id + action, "POST");
       setError("");
       await reload();
     } catch (e: any) {
@@ -115,12 +116,19 @@ export default function ApplicationPage() {
         latest &&
         !finished(a) &&
         a.stage !== "call" && (
-          <Button asChild>
-            <Link href={"/call?candidate=" + a.candidate_id}>
-              <Phone />
-              Call again
-            </Link>
-          </Button>
+          <div className="flex gap-2">
+            {a.stage === "reach_out" && (
+              <Button variant="outline" onClick={() => post("/missed-call")}>
+                No answer ({a.missed_calls}/5)
+              </Button>
+            )}
+            <Button asChild>
+              <Link href={"/call?candidate=" + a.candidate_id}>
+                <Phone />
+                Call again
+              </Link>
+            </Button>
+          </div>
         )
       }
     >

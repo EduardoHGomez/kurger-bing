@@ -12,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ApplicationsTable } from "@/components/applications-table";
+import { CvCard } from "@/components/cv";
 import { StatusCard } from "@/components/status-card";
 import { Page, useApplications } from "@/components/workspace";
 import { nameOf, statusLabels } from "@/lib/api";
@@ -24,6 +25,8 @@ function Applications() {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState(params.get("status") || "all");
   const person = candidate && apps.find((a) => a.candidate_id === candidate);
+  // A newer application may not have a name yet.
+  const named = apps.find((a) => a.candidate_id === candidate && a.details.first_name);
   const rows = useMemo(
     () =>
       apps.filter(
@@ -69,10 +72,17 @@ function Applications() {
           </Button>
         )}
       </div>
-      <ApplicationsTable
-        rows={rows}
-        empty={!ready ? "Loading…" : apps.length ? "No applications match." : "No applications yet."}
-      />
+      <div className="flex flex-col gap-6 md:flex-row md:items-start">
+        <div className="min-w-0 flex-1 space-y-4">
+          <ApplicationsTable
+            rows={rows}
+            empty={
+              !ready ? "Loading…" : apps.length ? "No applications match." : "No applications yet."
+            }
+          />
+        </div>
+        {person && <CvCard key={candidate} application={named || person} />}
+      </div>
     </Page>
   );
 }

@@ -9,6 +9,7 @@ export const results = {
   needs_review: { label: statusLabels.needs_review, color: "var(--chart-4)" },
   on_call: { label: statusLabels.on_call, color: "#3b82f6" },
   pending: { label: statusLabels.pending, color: "#8ba4a9" },
+  unreachable: { label: statusLabels.unreachable, color: "#c2410c" },
   withdrawn: { label: statusLabels.withdrawn, color: "#71717a" },
 } satisfies ChartConfig;
 export type Result = keyof typeof results;

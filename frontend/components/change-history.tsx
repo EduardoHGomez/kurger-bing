@@ -24,7 +24,7 @@ import {
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { Change, clock, Conversation, dateOf, display, labels, statusLabels } from "@/lib/api";
 
-const outcomes = ["stage", "status", "decision"];
+const outcomes = ["stage", "status", "decision", "missed_calls"];
 const order = Object.keys(labels);
 const values: Record<string, string> = {
   ...statusLabels,
@@ -85,12 +85,13 @@ const outcomeOf = (changes: Change[]) =>
   changes.find((c) => c.field_name === "status") ||
   changes[0];
 const isResult = (c: Change) =>
-  c.field_name === "decision" || ["qualified", "unqualified"].includes(String(c.new_value));
+  c.field_name === "decision" || ["qualified", "unqualified", "unreachable"].includes(String(c.new_value));
 
 function titleOf({ outcome, changes }: Event) {
   if (outcome) {
     const last =
       outcomeOf(changes);
+    if (last.field_name === "missed_calls") return `Missed call ${last.new_value} of 5`;
     return (
       (isResult(last) ? "Result: " : "Moved to ") +
       show(last.field_name, last.new_value)
@@ -113,6 +114,7 @@ const looks: Record<string, [LucideIcon, string]> = {
   on_call: [Phone, "bg-[#3b82f6] text-white"],
   human_review: [Eye, "bg-chart-4 text-black"],
   in_progress: [Phone, "bg-[#3b82f6] text-white"],
+  unreachable: [PhoneMissed, "bg-[#c2410c] text-white"],
   withdrawn: [Ban, "bg-[#71717a] text-white"],
 };
 function lookOf({ outcome, changes }: Event): [LucideIcon, string] {
